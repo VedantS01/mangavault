@@ -16,10 +16,12 @@ No ad-ridden aggregator sites, no redirects, no tracking.
 - **Reader**: `mangavault serve` opens a dark, keyboard-driven web reader
   on localhost. Works fully offline once downloaded.
 - **Hosted reader**: the same viewer is deployed at
-  **<https://vedants01.github.io/mangavault/>** — open it anywhere, point
-  it at a local MangaVault folder, and read entirely in your browser.
-  Files never leave your machine; the page has no server and this repo
-  contains **no manga content**, only code.
+  **<https://vedants01.github.io/mangavault/>** — a static page with no
+  server. Import a `.zip` pack (made with `mangavault pack`) and it's
+  stored in that device's persistent browser storage (IndexedDB) for
+  offline reading, or browse a local library folder directly. Files
+  never leave the device; this repo contains **no manga content**, only
+  code.
 
 ## Install
 
@@ -38,7 +40,20 @@ mangavault download "ao ashi" --source weebcentral # download every chapter
 mangavault download <id> --chapters 1-50 --data-saver
 mangavault list                                    # what's in the library
 mangavault serve                                   # open the reader (http://127.0.0.1:8787)
+mangavault serve --host 0.0.0.0                    # …also reachable from your phone (same wifi)
+mangavault pack ao-ashi --chapters 1-50            # zip for the hosted reader's "import"
 ```
+
+### Reading on your phone
+
+Two ways, both private:
+
+1. **Same wifi**: `mangavault serve --host 0.0.0.0`, then open the printed
+   `http://<your-mac-ip>:8787` URL on the phone.
+2. **Offline on the phone**: `mangavault pack <name>`, send the `.zip` to
+   the phone (AirDrop / Drive), open the hosted reader and tap
+   *Import manga pack* — it's saved into the browser's persistent storage
+   and readable offline from then on. *Remove from device* frees it.
 
 Library location: `~/MangaVault` by default; override with
 `--library <dir>` or `$MANGAVAULT_DIR`.

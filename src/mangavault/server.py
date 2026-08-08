@@ -67,10 +67,27 @@ def make_handler(root: Path) -> type[BaseHTTPRequestHandler]:
     return Handler
 
 
-def serve(root: Path, port: int = 8787, open_browser: bool = True) -> None:
-    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(root))
+def _lan_ip() -> str | None:
+    import socket
+
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("8.8.8.8", 80))  # no packets sent; just picks a route
+            return s.getsockname()[0]
+    except OSError:
+        return None
+
+
+def serve(
+    root: Path, port: int = 8787, open_browser: bool = True, host: str = "127.0.0.1"
+) -> None:
+    server = ThreadingHTTPServer((host, port), make_handler(root))
     url = f"http://127.0.0.1:{port}/"
     print(f"MangaVault reader on {url}  (library: {root})")
+    if host not in ("127.0.0.1", "localhost"):
+        lan = _lan_ip()
+        if lan:
+            print(f"on your phone (same wifi): http://{lan}:{port}/")
     print("Ctrl-C to stop.")
     if open_browser:
         webbrowser.open(url)
