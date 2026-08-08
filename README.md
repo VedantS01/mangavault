@@ -15,6 +15,11 @@ No ad-ridden aggregator sites, no redirects, no tracking.
   plus a `manifest.json`) — greppable, backupable, yours.
 - **Reader**: `mangavault serve` opens a dark, keyboard-driven web reader
   on localhost. Works fully offline once downloaded.
+- **Hosted reader**: the same viewer is deployed at
+  **<https://vedants01.github.io/mangavault/>** — open it anywhere, point
+  it at a local MangaVault folder, and read entirely in your browser.
+  Files never leave your machine; the page has no server and this repo
+  contains **no manga content**, only code.
 
 ## Install
 
@@ -76,3 +81,9 @@ that interface plus a `SOURCES` entry in `cli.py`.
   downloaded; the CLI reports how many were skipped.
 - Please keep the polite rate limits as-is; MangaDex is free and this
   tool is for personal offline reading.
+- **Content policy**: downloaded manga is copyrighted; keep your library
+  local. Don't commit page images to a fork or serve them publicly —
+  that's redistribution (and GitHub will DMCA it). The Pages deployment
+  intentionally ships only the reader, never content.
+- GitHub Pages deploys from `.github/workflows/pages.yml` (tests must
+  pass first).

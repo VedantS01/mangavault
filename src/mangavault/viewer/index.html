@@ -87,6 +87,19 @@
   .empty { color: var(--muted); margin-top: 40px; text-align: center; }
   .empty code { background: var(--card); padding: 2px 8px; border-radius: 6px; }
 
+  /* ---- folder picker (static hosting / no server) ---- */
+  .picker { margin-top: 60px; text-align: center; color: var(--muted); }
+  .picker p { max-width: 540px; margin: 10px auto; }
+  .picker .warn { color: #e8a13c; }
+  .pick-btn {
+    display: inline-block; margin: 18px 0; padding: 12px 26px; cursor: pointer;
+    background: var(--accent-dim); border: 1px solid var(--accent-dim);
+    border-radius: 10px; color: var(--text); font-weight: 600;
+  }
+  .pick-btn:hover { filter: brightness(1.15); }
+  .picker .hint { font-size: 13px; }
+  .picker code { background: var(--card); padding: 2px 8px; border-radius: 6px; }
+
   /* ---- manga detail ---- */
   .detail { display: flex; gap: 24px; margin-top: 8px; flex-wrap: wrap; }
   .detail img.cover {
@@ -198,6 +211,7 @@ function readCount(m, st) {
 
 /* ---------- router ---------- */
 function route() {
+  if (!backend) { renderPicker(); return; }
   const h = location.hash.slice(1);
   const parts = h.split("/").filter(Boolean);
   document.body.style.overflow = "";
@@ -219,8 +233,9 @@ function renderLibrary(filter) {
     const total = m.chapters.length;
     const read = readCount(m, st);
     const pct = total ? Math.round(100 * read / total) : 0;
-    const cover = m.cover
-      ? `<img class="cover" loading="lazy" src="${fileUrl(m.slug, m.cover)}" alt="">`
+    const coverUrl = backend.cover(m);
+    const cover = coverUrl
+      ? `<img class="cover" loading="lazy" src="${coverUrl}" alt="">`
       : `<div class="cover placeholder">📖</div>`;
     return `<div class="card" data-slug="${esc(m.slug)}">
       ${cover}
@@ -269,10 +284,11 @@ function renderManga(slug) {
       <span class="pg">${ch.pages} p${ch.group ? " · " + esc(ch.group) : ""}</span>
     </li>`).join("");
   const resume = st.last && m.chapters[st.last.c] ? st.last : null;
+  const cov = backend.cover(m);
   app.innerHTML = `<div class="wrap">
     <a class="crumb" href="#">← Library</a>
     <div class="detail">
-      ${m.cover ? `<img class="cover" src="${fileUrl(slug, m.cover)}" alt="">` : ""}
+      ${cov ? `<img class="cover" src="${cov}" alt="">` : ""}
       <div class="body">
         <h2>${esc(m.title)}</h2>
         <div class="info" style="color:var(--muted);font-size:13px">
@@ -323,7 +339,7 @@ function renderReader(slug, chIdx) {
   if (!m || !m.chapters[chIdx]) { location.hash = "#/m/" + encodeURIComponent(slug); return; }
   const st = mangaState(slug);
   const ch = m.chapters[chIdx];
-  const urls = ch.files.map(f => fileUrl(slug, ch.dir, f));
+  const urls = backend.pages(m, ch);
 
   const startPage =
     st.last && st.last.c === chIdx && st.last.p < urls.length ? st.last.p : 0;
@@ -485,14 +501,97 @@ function showHelp() {
   document.body.appendChild(div);
 }
 
+/* ---------- backends ----------
+   server: pages served by `mangavault serve` at /files/...
+   folder: static hosting (GitHub Pages, file://) — the user opens their
+   local library folder; images become object URLs, nothing is uploaded. */
+let backend = null;
+
+const serverBackend = {
+  cover(m) { return m.cover ? fileUrl(m.slug, m.cover) : null; },
+  pages(m, ch) { return ch.files.map(f => fileUrl(m.slug, ch.dir, f)); },
+};
+
+function folderBackend(fileMap) {
+  const urls = new Map();
+  const obj = (p) => {
+    if (!urls.has(p)) {
+      const f = fileMap.get(p);
+      if (!f) return "";
+      urls.set(p, URL.createObjectURL(f));
+    }
+    return urls.get(p);
+  };
+  return {
+    cover(m) { return m.cover ? obj(m.__prefix + m.cover) : null; },
+    pages(m, ch) { return ch.files.map(f => obj(`${m.__prefix}${ch.dir}/${f}`)); },
+  };
+}
+
+/* ---------- folder picker (no server) ---------- */
+function renderPicker(msg) {
+  app.innerHTML = `<div class="wrap">
+    <header class="app">
+      <h1>MangaVault</h1>
+      <span class="sub">offline manga reader · runs entirely in your browser</span>
+    </header>
+    <div class="picker">
+      <p>Open your local MangaVault library folder to start reading.
+         Files never leave your machine — this page has no server.</p>
+      ${msg ? `<p class="warn">${esc(msg)}</p>` : ""}
+      <label class="pick-btn">Open library folder
+        <input type="file" webkitdirectory multiple hidden>
+      </label>
+      <p class="hint">No library yet? Build one with the
+        <a href="https://github.com/VedantS01/mangavault">mangavault CLI</a>, e.g.<br>
+        <code>mangavault download "one piece"</code> &nbsp;then open <code>~/MangaVault</code> here.</p>
+    </div>
+  </div>`;
+  app.querySelector("input").addEventListener("change", (e) => openFolder(e.target.files));
+}
+
+async function openFolder(fileList) {
+  const fileMap = new Map();
+  for (const f of fileList) {
+    const rel = (f.webkitRelativePath || f.name).split("/").slice(1).join("/");
+    if (rel) fileMap.set(rel, f);
+  }
+  const lib = [];
+  for (const [p, f] of fileMap) {
+    const isManifest =
+      p === "manifest.json" ||
+      (p.endsWith("/manifest.json") && p.split("/").length === 2);
+    if (!isManifest) continue;
+    try {
+      const m = JSON.parse(await f.text());
+      if (!Array.isArray(m.chapters)) continue;
+      m.__prefix = p.slice(0, p.length - "manifest.json".length);
+      lib.push(m);
+    } catch (e) { /* not a mangavault manifest */ }
+  }
+  if (!lib.length) {
+    renderPicker("No MangaVault manifests found in that folder — pick your library root (e.g. ~/MangaVault).");
+    return;
+  }
+  lib.sort((a, b) => a.title.localeCompare(b.title));
+  library = lib;
+  backend = folderBackend(fileMap);
+  location.hash = "";
+  route();
+}
+
 /* ---------- boot ---------- */
-fetch("/api/library")
-  .then(r => r.json())
-  .then(data => { library = data; route(); })
-  .catch(() => {
-    app.innerHTML = `<div class="wrap"><div class="empty">
-      Could not load the library. Is <code>mangavault serve</code> running?</div></div>`;
-  });
+(async function boot() {
+  try {
+    const r = await fetch("/api/library");
+    if (!r.ok) throw new Error("no server");
+    library = await r.json();
+    backend = serverBackend;
+    route();
+  } catch (e) {
+    renderPicker();
+  }
+})();
 </script>
 </body>
 </html>
