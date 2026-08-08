@@ -73,10 +73,24 @@ def cmd_list(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_pack(args: argparse.Namespace) -> int:
+    from .pack import pack_manga
+
+    out = pack_manga(args.library, args.slug, args.output, args.chapters)
+    print(f"packed -> {out} ({out.stat().st_size / 1e6:.0f} MB)")
+    print("send it to the target device, open the web reader there, 'import pack'")
+    return 0
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     from .server import serve
 
-    serve(args.library, port=args.port, open_browser=not args.no_browser)
+    serve(
+        args.library,
+        port=args.port,
+        open_browser=not args.no_browser,
+        host=args.host,
+    )
     return 0
 
 
@@ -114,8 +128,19 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("list", help="show the local library")
     p.set_defaults(func=cmd_list)
 
+    p = sub.add_parser("pack", help="pack a manga into a .zip for the web reader")
+    p.add_argument("slug", help="library folder name (see: mangavault list)")
+    p.add_argument("--chapters", help='selection like "1-50" (default: all downloaded)')
+    p.add_argument("-o", "--output", type=Path, help="output zip path")
+    p.set_defaults(func=cmd_pack)
+
     p = sub.add_parser("serve", help="open the offline reader")
     p.add_argument("--port", type=int, default=8787)
+    p.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="bind address; use 0.0.0.0 to read from your phone on the same wifi",
+    )
     p.add_argument("--no-browser", action="store_true")
     p.set_defaults(func=cmd_serve)
 

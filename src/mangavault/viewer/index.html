@@ -87,6 +87,19 @@
   .empty { color: var(--muted); margin-top: 40px; text-align: center; }
   .empty code { background: var(--card); padding: 2px 8px; border-radius: 6px; }
 
+  /* ---- folder picker (static hosting / no server) ---- */
+  .picker { margin-top: 60px; text-align: center; color: var(--muted); }
+  .picker p { max-width: 540px; margin: 10px auto; }
+  .picker .warn { color: #e8a13c; }
+  .pick-btn {
+    display: inline-block; margin: 18px 0; padding: 12px 26px; cursor: pointer;
+    background: var(--accent-dim); border: 1px solid var(--accent-dim);
+    border-radius: 10px; color: var(--text); font-weight: 600;
+  }
+  .pick-btn:hover { filter: brightness(1.15); }
+  .picker .hint { font-size: 13px; }
+  .picker code { background: var(--card); padding: 2px 8px; border-radius: 6px; }
+
   /* ---- manga detail ---- */
   .detail { display: flex; gap: 24px; margin-top: 8px; flex-wrap: wrap; }
   .detail img.cover {
@@ -198,6 +211,7 @@ function readCount(m, st) {
 
 /* ---------- router ---------- */
 function route() {
+  if (!ready) return;
   const h = location.hash.slice(1);
   const parts = h.split("/").filter(Boolean);
   document.body.style.overflow = "";
@@ -211,22 +225,21 @@ window.addEventListener("hashchange", route);
 /* ---------- library view ---------- */
 function renderLibrary(filter) {
   teardownReader();
-  const shown = (filter
-    ? library.filter(m => m.title.toLowerCase().includes(filter.toLowerCase()))
-    : library);
-  const cards = shown.map(m => {
+  if (library.length === 0) { renderPicker(); return; }
+  const cards = library.map(m => {
     const st = mangaState(m.slug);
     const total = m.chapters.length;
     const read = readCount(m, st);
     const pct = total ? Math.round(100 * read / total) : 0;
+    const where = m.__vault ? " · on device" : (m.__folder ? " · folder" : "");
     const cover = m.cover
-      ? `<img class="cover" loading="lazy" src="${fileUrl(m.slug, m.cover)}" alt="">`
+      ? `<img class="cover" alt="">`
       : `<div class="cover placeholder">📖</div>`;
     return `<div class="card" data-slug="${esc(m.slug)}">
       ${cover}
       <div class="meta">
         <div class="title">${esc(m.title)}</div>
-        <div class="info">${total} chapters · ${read ? pct + "% read" : "unread"}</div>
+        <div class="info">${total} chapters · ${read ? pct + "% read" : "unread"}${where}</div>
         <div class="bar"><div style="width:${pct}%"></div></div>
       </div>
     </div>`;
@@ -235,15 +248,22 @@ function renderLibrary(filter) {
     <header class="app">
       <h1>MangaVault</h1>
       <span class="sub">${library.length} title${library.length === 1 ? "" : "s"} · offline · ad-free</span>
+      <span style="flex:1"></span>
+      <button data-act="import" title="Import a .zip manga pack into this device">＋ import</button>
+      <button data-act="folder" title="Browse a local library folder">folder</button>
     </header>
+    <p id="imp-status" class="warn" style="color:#e8a13c;margin:0 0 8px;font-size:13px"></p>
     <input type="search" id="filter" placeholder="Filter library…" value="${esc(filter || "")}">
-    ${library.length === 0
-      ? `<div class="empty">Library is empty.<br><br>Download something first:<br>
-         <code>mangavault download "ao ashi"</code></div>`
-      : `<div class="grid">${cards}</div>`}
+    <div class="grid">${cards}</div>
+    ${importControlsHtml()}
   </div>`;
-  app.querySelectorAll(".card").forEach(el =>
-    el.addEventListener("click", () => { location.hash = "#/m/" + encodeURIComponent(el.dataset.slug); }));
+  wireImportControls();
+  app.querySelectorAll(".card").forEach(el => {
+    el.addEventListener("click", () => { location.hash = "#/m/" + encodeURIComponent(el.dataset.slug); });
+    const m = findManga(el.dataset.slug);
+    const img = el.querySelector("img.cover");
+    if (m && img) m.__b.cover(m).then(u => { if (u) img.src = u; });
+  });
   const inp = document.getElementById("filter");
   inp.addEventListener("input", () => {
     const v = inp.value;
@@ -272,7 +292,7 @@ function renderManga(slug) {
   app.innerHTML = `<div class="wrap">
     <a class="crumb" href="#">← Library</a>
     <div class="detail">
-      ${m.cover ? `<img class="cover" src="${fileUrl(slug, m.cover)}" alt="">` : ""}
+      ${m.cover ? `<img class="cover" id="detail-cover" alt="">` : ""}
       <div class="body">
         <h2>${esc(m.title)}</h2>
         <div class="info" style="color:var(--muted);font-size:13px">
@@ -287,6 +307,7 @@ function renderManga(slug) {
           <button id="start">${resume ? "Start over" : "Start reading"}</button>
           <button id="mark-all">Mark all read</button>
           <button id="clear">Clear progress</button>
+          ${m.__vault ? `<button id="remove-vault">Remove from device</button>` : ""}
         </div>
         <ul class="chapters">${items}</ul>
       </div>
@@ -305,6 +326,18 @@ function renderManga(slug) {
     store[slug] = { last: null, read: {}, mode: st.mode, rtl: st.rtl };
     saveStore(); renderManga(slug);
   });
+  const rv = document.getElementById("remove-vault");
+  if (rv) rv.addEventListener("click", async () => {
+    if (!confirm(`Remove "${m.title}" from this device's storage?`)) return;
+    await idb.deletePrefix("pages", m.slug + "/");
+    await idb.del("manga", m.slug);
+    location.hash = "";
+    boot();
+  });
+  if (m.cover) m.__b.cover(m).then(u => {
+    const i = document.getElementById("detail-cover");
+    if (i && u) i.src = u;
+  });
 }
 
 /* ---------- reader ---------- */
@@ -317,13 +350,13 @@ function teardownReader() {
   }
 }
 
-function renderReader(slug, chIdx) {
+async function renderReader(slug, chIdx) {
   teardownReader();
   const m = findManga(slug);
   if (!m || !m.chapters[chIdx]) { location.hash = "#/m/" + encodeURIComponent(slug); return; }
   const st = mangaState(slug);
   const ch = m.chapters[chIdx];
-  const urls = ch.files.map(f => fileUrl(slug, ch.dir, f));
+  const urls = await m.__b.pages(m, ch);
 
   const startPage =
     st.last && st.last.c === chIdx && st.last.p < urls.length ? st.last.p : 0;
@@ -450,6 +483,20 @@ function renderReader(slug, chIdx) {
   };
   document.addEventListener("keydown", R.onKey);
 
+  let touchX = null, touchY = null;
+  el.stage.addEventListener("touchstart", (e) => {
+    touchX = e.touches[0].clientX;
+    touchY = e.touches[0].clientY;
+  }, { passive: true });
+  el.stage.addEventListener("touchend", (e) => {
+    if (touchX === null || st.mode === "strip") { touchX = null; return; }
+    const dx = e.changedTouches[0].clientX - touchX;
+    const dy = e.changedTouches[0].clientY - touchY;
+    touchX = null;
+    if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+    (dx < 0 ? (st.rtl ? prev : next) : (st.rtl ? next : prev))();
+  }, { passive: true });
+
   document.getElementById("back").addEventListener("click", () => {
     location.hash = "#/m/" + encodeURIComponent(slug);
   });
@@ -485,14 +532,326 @@ function showHelp() {
   document.body.appendChild(div);
 }
 
-/* ---------- boot ---------- */
-fetch("/api/library")
-  .then(r => r.json())
-  .then(data => { library = data; route(); })
-  .catch(() => {
-    app.innerHTML = `<div class="wrap"><div class="empty">
-      Could not load the library. Is <code>mangavault serve</code> running?</div></div>`;
+/* ---------- backends ----------
+   Every library entry carries m.__b, one of:
+   server — pages served by `mangavault serve` at /files/...
+   folder — a local folder opened in the browser (session only)
+   vault  — IndexedDB: packs imported into persistent on-device storage.
+   All return promises; images become object URLs, nothing is uploaded. */
+
+const serverBackend = {
+  async cover(m) { return m.cover ? fileUrl(m.slug, m.cover) : null; },
+  async pages(m, ch) { return ch.files.map(f => fileUrl(m.slug, ch.dir, f)); },
+};
+
+function folderBackend(fileMap) {
+  const urls = new Map();
+  const obj = (p) => {
+    if (!urls.has(p)) {
+      const f = fileMap.get(p);
+      if (!f) return "";
+      urls.set(p, URL.createObjectURL(f));
+    }
+    return urls.get(p);
+  };
+  return {
+    async cover(m) { return m.cover ? obj(m.__prefix + m.cover) : null; },
+    async pages(m, ch) { return ch.files.map(f => obj(`${m.__prefix}${ch.dir}/${f}`)); },
+  };
+}
+
+const vaultBackend = {
+  urls: new Map(),
+  async url(path) {
+    if (!this.urls.has(path)) {
+      const b = await idb.get("pages", path);
+      if (!b) return "";
+      this.urls.set(path, URL.createObjectURL(b));
+    }
+    return this.urls.get(path);
+  },
+  cover(m) { return m.cover ? this.url(`${m.slug}/${m.cover}`) : Promise.resolve(null); },
+  pages(m, ch) { return Promise.all(ch.files.map(f => this.url(`${m.slug}/${ch.dir}/${f}`))); },
+};
+
+/* ---------- IndexedDB vault ---------- */
+const idb = {
+  _db: null,
+  open() {
+    if (this._db) return Promise.resolve(this._db);
+    return new Promise((res, rej) => {
+      const req = indexedDB.open("mangavault", 1);
+      req.onupgradeneeded = () => {
+        req.result.createObjectStore("manga");
+        req.result.createObjectStore("pages");
+      };
+      req.onsuccess = () => { this._db = req.result; res(this._db); };
+      req.onerror = () => rej(req.error);
+    });
+  },
+  async get(store, key) {
+    const db = await this.open();
+    return new Promise((res, rej) => {
+      const req = db.transaction(store).objectStore(store).get(key);
+      req.onsuccess = () => res(req.result);
+      req.onerror = () => rej(req.error);
+    });
+  },
+  async getAll(store) {
+    const db = await this.open();
+    return new Promise((res, rej) => {
+      const req = db.transaction(store).objectStore(store).getAll();
+      req.onsuccess = () => res(req.result || []);
+      req.onerror = () => rej(req.error);
+    });
+  },
+  async putMany(store, pairs) {
+    const db = await this.open();
+    return new Promise((res, rej) => {
+      const tx = db.transaction(store, "readwrite");
+      const os = tx.objectStore(store);
+      for (const [k, v] of pairs) os.put(v, k);
+      tx.oncomplete = () => res();
+      tx.onerror = () => rej(tx.error);
+    });
+  },
+  async del(store, key) {
+    const db = await this.open();
+    return new Promise((res, rej) => {
+      const tx = db.transaction(store, "readwrite");
+      tx.objectStore(store).delete(key);
+      tx.oncomplete = () => res();
+      tx.onerror = () => rej(tx.error);
+    });
+  },
+  async deletePrefix(store, prefix) {
+    return this.del(store, IDBKeyRange.bound(prefix, prefix + "￿"));
+  },
+};
+
+/* ---------- zip reading (STORED + DEFLATE, lazy slices) ---------- */
+async function zipEntries(file) {
+  const tailSize = Math.min(file.size, 65558);
+  const tailBuf = await file.slice(file.size - tailSize).arrayBuffer();
+  const tail = new Uint8Array(tailBuf);
+  let eocd = -1;
+  for (let i = tail.length - 22; i >= 0; i--) {
+    if (tail[i] === 0x50 && tail[i + 1] === 0x4b && tail[i + 2] === 0x05 && tail[i + 3] === 0x06) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0) throw new Error("not a zip file");
+  const dv = new DataView(tailBuf);
+  const count = dv.getUint16(eocd + 10, true);
+  const cdSize = dv.getUint32(eocd + 12, true);
+  const cdOfs = dv.getUint32(eocd + 16, true);
+  if (cdOfs === 0xffffffff) throw new Error("zip64 not supported — pack chapters in parts under 4GB");
+  const cdBuf = await file.slice(cdOfs, cdOfs + cdSize).arrayBuffer();
+  const cd = new DataView(cdBuf);
+  const dec = new TextDecoder();
+  const out = [];
+  let p = 0;
+  for (let i = 0; i < count && p + 46 <= cdBuf.byteLength; i++) {
+    if (cd.getUint32(p, true) !== 0x02014b50) break;
+    const method = cd.getUint16(p + 10, true);
+    const csize = cd.getUint32(p + 20, true);
+    const nlen = cd.getUint16(p + 28, true);
+    const elen = cd.getUint16(p + 30, true);
+    const clen = cd.getUint16(p + 32, true);
+    const lho = cd.getUint32(p + 42, true);
+    const name = dec.decode(new Uint8Array(cdBuf, p + 46, nlen));
+    if (!name.endsWith("/") && csize > 0) {
+      out.push({
+        name,
+        async blob() {
+          const lh = new DataView(await file.slice(lho, lho + 30).arrayBuffer());
+          const start = lho + 30 + lh.getUint16(26, true) + lh.getUint16(28, true);
+          const raw = file.slice(start, start + csize);
+          if (method === 0) return raw;
+          if (method === 8) {
+            const ds = raw.stream().pipeThrough(new DecompressionStream("deflate-raw"));
+            return new Response(ds).blob();
+          }
+          throw new Error("unsupported zip compression method " + method);
+        },
+      });
+    }
+    p += 46 + nlen + elen + clen;
+  }
+  return out;
+}
+
+/* ---------- import flows ---------- */
+function importStatus(text) {
+  const el = document.getElementById("imp-status");
+  if (el) el.textContent = text;
+}
+
+async function importPacks(fileList) {
+  if (!fileList.length) return;
+  try {
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+    for (const file of fileList) {
+      importStatus(`reading ${file.name} …`);
+      const entries = await zipEntries(file);
+      const manifests = entries.filter(
+        (e) => e.name === "manifest.json" ||
+          (e.name.endsWith("/manifest.json") && e.name.split("/").length === 2)
+      );
+      if (!manifests.length) throw new Error(`${file.name}: no manifest.json inside`);
+      for (const me of manifests) {
+        const prefix = me.name.slice(0, me.name.length - "manifest.json".length);
+        const manifest = JSON.parse(await (await me.blob()).text());
+        if (!manifest.slug || !Array.isArray(manifest.chapters)) {
+          throw new Error(`${file.name}: not a MangaVault pack`);
+        }
+        const files = entries.filter((e) => e.name.startsWith(prefix) && e.name !== me.name);
+        let saved = 0;
+        let batch = [];
+        for (const e of files) {
+          batch.push([manifest.slug + "/" + e.name.slice(prefix.length), await e.blob()]);
+          if (batch.length >= 100) {
+            await idb.putMany("pages", batch);
+            saved += batch.length;
+            batch = [];
+            importStatus(`${manifest.title}: saving ${saved}/${files.length} pages …`);
+          }
+        }
+        if (batch.length) { await idb.putMany("pages", batch); saved += batch.length; }
+        await idb.putMany("manga", [[manifest.slug, manifest]]);
+        importStatus(`${manifest.title}: saved to this device (${saved} pages)`);
+      }
+    }
+    await boot(true);
+  } catch (err) {
+    importStatus("import failed: " + (err && err.message ? err.message : err));
+  }
+}
+
+async function openFolder(fileList) {
+  const fileMap = new Map();
+  for (const f of fileList) {
+    const rel = (f.webkitRelativePath || f.name).split("/").slice(1).join("/");
+    if (rel) fileMap.set(rel, f);
+  }
+  const found = [];
+  for (const [p, f] of fileMap) {
+    const isManifest =
+      p === "manifest.json" ||
+      (p.endsWith("/manifest.json") && p.split("/").length === 2);
+    if (!isManifest) continue;
+    try {
+      const m = JSON.parse(await f.text());
+      if (!Array.isArray(m.chapters)) continue;
+      m.__prefix = p.slice(0, p.length - "manifest.json".length);
+      m.__folder = true;
+      found.push(m);
+    } catch (e) { /* not a mangavault manifest */ }
+  }
+  if (!found.length) {
+    renderPicker("No MangaVault manifests found in that folder — pick your library root (e.g. ~/MangaVault).");
+    return;
+  }
+  const be = folderBackend(fileMap);
+  found.forEach((m) => { m.__b = be; });
+  folderEntries = found;
+  await boot(true);
+  location.hash = "";
+}
+
+/* ---------- picker / import controls ---------- */
+function importControlsHtml() {
+  return `
+    <input type="file" id="inp-pack" accept=".zip,application/zip" multiple hidden>
+    <input type="file" id="inp-folder" webkitdirectory multiple hidden>`;
+}
+
+function wireImportControls() {
+  const ip = document.getElementById("inp-pack");
+  const ifo = document.getElementById("inp-folder");
+  document.querySelectorAll("[data-act=import]").forEach((b) =>
+    b.addEventListener("click", () => ip.click()));
+  document.querySelectorAll("[data-act=folder]").forEach((b) =>
+    b.addEventListener("click", () => ifo.click()));
+  if (ip) ip.addEventListener("change", (e) => importPacks(e.target.files));
+  if (ifo) ifo.addEventListener("change", (e) => openFolder(e.target.files));
+}
+
+function fmtBytes(n) {
+  if (!n) return "0 MB";
+  const gb = n / 1e9;
+  return gb >= 1 ? gb.toFixed(1) + " GB" : Math.round(n / 1e6) + " MB";
+}
+
+function showStorageEstimate() {
+  if (!(navigator.storage && navigator.storage.estimate)) return;
+  navigator.storage.estimate().then(({ usage, quota }) => {
+    const el = document.getElementById("storage-line");
+    if (el) el.textContent = `device storage: ${fmtBytes(usage)} used · ${fmtBytes(quota)} available`;
   });
+}
+
+function renderPicker(msg) {
+  teardownReader();
+  app.innerHTML = `<div class="wrap">
+    <header class="app">
+      <h1>MangaVault</h1>
+      <span class="sub">offline manga reader · runs entirely in your browser</span>
+    </header>
+    <div class="picker">
+      <p>Read manga stored on <em>this device</em>. Nothing is uploaded —
+         this page has no server.</p>
+      ${msg ? `<p class="warn">${esc(msg)}</p>` : ""}
+      <p>
+        <button class="pick-btn" data-act="import">Import manga pack (.zip)</button>
+        <button class="pick-btn" data-act="folder">Open library folder</button>
+      </p>
+      <p id="imp-status" class="warn"></p>
+      <p id="storage-line" class="hint"></p>
+      <p class="hint">Build packs with the
+        <a href="https://github.com/VedantS01/mangavault">mangavault CLI</a>:
+        <code>mangavault download "…"</code> then <code>mangavault pack &lt;name&gt;</code>,
+        send the .zip to this device (AirDrop, Drive, …) and import it here.
+        Imported manga stays available offline.</p>
+      ${importControlsHtml()}
+    </div>
+  </div>`;
+  wireImportControls();
+  showStorageEstimate();
+}
+
+/* ---------- boot ---------- */
+let ready = false;
+let folderEntries = [];
+
+async function boot(keepView) {
+  const entries = [];
+  try {
+    const r = await fetch("/api/library");
+    if (r.ok) {
+      for (const m of await r.json()) { m.__b = serverBackend; entries.push(m); }
+    }
+  } catch (e) { /* static hosting: no server */ }
+  try {
+    for (const m of await idb.getAll("manga")) {
+      if (!entries.some((x) => x.slug === m.slug)) {
+        m.__b = vaultBackend;
+        m.__vault = true;
+        entries.push(m);
+      }
+    }
+  } catch (e) { /* IndexedDB unavailable */ }
+  for (const m of folderEntries) {
+    if (!entries.some((x) => x.slug === m.slug)) entries.push(m);
+  }
+  entries.sort((a, b) => a.title.localeCompare(b.title));
+  library = entries;
+  ready = true;
+  route();
+}
+
+boot();
 </script>
 </body>
 </html>
