@@ -564,8 +564,11 @@ const vaultBackend = {
   urls: new Map(),
   async url(path) {
     if (!this.urls.has(path)) {
-      const b = await idb.get("pages", path);
-      if (!b) return "";
+      const v = await idb.get("pages", path);
+      if (!v) return "";
+      // pages are stored as ArrayBuffers (Safari can't store Blobs in
+      // IndexedDB reliably); older imports may still hold Blobs
+      const b = v instanceof Blob ? v : new Blob([v]);
       this.urls.set(path, URL.createObjectURL(b));
     }
     return this.urls.get(path);
@@ -611,8 +614,11 @@ const idb = {
       const tx = db.transaction(store, "readwrite");
       const os = tx.objectStore(store);
       for (const [k, v] of pairs) os.put(v, k);
+      const fail = () =>
+        rej(tx.error || new Error("IndexedDB write failed (storage full or blocked?)"));
       tx.oncomplete = () => res();
-      tx.onerror = () => rej(tx.error);
+      tx.onerror = fail;
+      tx.onabort = fail;
     });
   },
   async del(store, key) {
@@ -710,7 +716,9 @@ async function importPacks(fileList) {
         let saved = 0;
         let batch = [];
         for (const e of files) {
-          batch.push([manifest.slug + "/" + e.name.slice(prefix.length), await e.blob()]);
+          // ArrayBuffer, not Blob: Safari's IndexedDB rejects Blob values
+          const buf = await (await e.blob()).arrayBuffer();
+          batch.push([manifest.slug + "/" + e.name.slice(prefix.length), buf]);
           if (batch.length >= 100) {
             await idb.putMany("pages", batch);
             saved += batch.length;
@@ -725,7 +733,10 @@ async function importPacks(fileList) {
     }
     await boot(true);
   } catch (err) {
-    importStatus("import failed: " + (err && err.message ? err.message : err));
+    const detail = err
+      ? (err.message || err.name || String(err))
+      : "unknown error (Safari may be low on storage — check free space)";
+    importStatus("import failed: " + detail);
   }
 }
 
