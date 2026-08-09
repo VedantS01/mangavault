@@ -44,6 +44,29 @@ mangavault serve --host 0.0.0.0                    # …also reachable from your
 mangavault pack ao-ashi --chapters 1-50            # zip for the hosted reader's "import"
 ```
 
+### Voice narration
+
+```sh
+export GEMINI_API_KEY=...                 # free key: aistudio.google.com/apikey
+mangavault narrate ao-ashi --chapters 1-5           # transcript + baked voice clips
+mangavault narrate solo-leveling --direction ttb    # webtoons read top-to-bottom
+mangavault narrate ao-ashi --tts none               # transcript only (browser voices)
+```
+
+Each page goes through Gemini vision to produce a reading-order
+transcript (panels right-to-left then top-to-bottom for manga; bubbles
+ordered within each panel) with speaker, bubble type, and tone. With
+`--tts gemini` every line is rendered to an audio clip — one stable
+voice per character, delivery driven by the detected tone — stored
+under `<manga>/narration/`. Both phases are resumable; re-run to
+continue. Free-tier rate limits are respected (`--rpm` to tune).
+
+In the reader, press **🔊** (or `n`): lines play in reading order with a
+subtitle strip, pages turn automatically, and chapters without baked
+clips fall back to the browser's best speech voices (per-character
+pitch, tone-driven pace). Narration files travel inside `mangavault
+pack` zips, so imported manga narrate on your phone too.
+
 ### Reading on your phone
 
 Two ways, both private:

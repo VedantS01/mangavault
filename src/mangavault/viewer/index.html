@@ -148,6 +148,14 @@
   .zones { position: absolute; inset: 0; display: flex; z-index: 2; }
   .zones div { flex: 1; }
   .zones .mid { flex: .8; }
+  .subtitle {
+    position: absolute; bottom: 46px; left: 50%; transform: translateX(-50%);
+    max-width: min(720px, 92vw); background: rgba(14,16,19,.93);
+    border: 1px solid var(--line); border-radius: 10px; padding: 8px 16px;
+    font-size: 15px; line-height: 1.45; z-index: 4; display: none;
+    text-align: center;
+  }
+  .subtitle .spk { color: var(--accent); font-size: 12px; display: block; }
   .navhint {
     position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%);
     background: rgba(14,16,19,.85); border: 1px solid var(--line);
@@ -345,6 +353,7 @@ let reader = null; // active reader state
 
 function teardownReader() {
   if (reader) {
+    if (reader.stopNarration) reader.stopNarration();
     document.removeEventListener("keydown", reader.onKey);
     reader = null;
   }
@@ -370,11 +379,13 @@ async function renderReader(slug, chIdx) {
       <span class="title">${esc(m.title)}</span>
       <select id="chsel" title="Chapter">${chOptions}</select>
       <span class="pageno" id="pageno"></span>
+      <button id="narr" title="Voice narration (n)">🔊</button>
       <button id="mode" title="View mode (m)"></button>
       <button id="rtl" title="Reading direction (d)"></button>
       <button id="help" title="Shortcuts (?)">?</button>
     </div>
     <div class="stage" id="stage"></div>
+    <div class="subtitle" id="subtitle"></div>
     <div class="navhint" id="navhint"></div>
   </div>`;
 
@@ -385,6 +396,8 @@ async function renderReader(slug, chIdx) {
     mode: document.getElementById("mode"),
     rtl: document.getElementById("rtl"),
     navhint: document.getElementById("navhint"),
+    subtitle: document.getElementById("subtitle"),
+    narrBtn: document.getElementById("narr"),
   };
 
   const R = reader = {
@@ -455,14 +468,139 @@ async function renderReader(slug, chIdx) {
   }
 
   function next() {
-    if (R.page < urls.length - 1) { R.page++; renderPage(); }
+    if (R.page < urls.length - 1) { R.page++; renderPage(); seekNarration(R.page); }
     else { st.read[ch.dir] = true; saveStore(); gotoChapter(chIdx + 1); }
   }
   function prev() {
-    if (R.page > 0) { R.page--; renderPage(); }
+    if (R.page > 0) { R.page--; renderPage(); seekNarration(R.page); }
     else gotoChapter(chIdx - 1, true);
   }
   R.setPage = (p) => { R.page = p; renderPage(); };
+
+  /* ---- narration ---- */
+  function flashHint(text) {
+    el.navhint.textContent = text;
+    setTimeout(() => { if (reader === R) labels(); }, 4000);
+  }
+
+  let voiceCache = null;
+  function pickVoice(speaker) {
+    if (!window.speechSynthesis) return null;
+    if (!voiceCache || !voiceCache.length) {
+      const all = speechSynthesis.getVoices().filter(v => v.lang && v.lang.toLowerCase().startsWith("en"));
+      const good = all.filter(v => /premium|enhanced|natural|siri|neural/i.test(v.name));
+      voiceCache = good.length ? good : all;
+    }
+    if (!voiceCache.length) return null;
+    if (!speaker) return voiceCache[0];
+    let h = 0;
+    for (const c of speaker.toLowerCase()) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+    return voiceCache[h % voiceCache.length];
+  }
+
+  function speakItem(item, done) {
+    if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) { done(); return; }
+    const u = new SpeechSynthesisUtterance(item.text);
+    const v = pickVoice(
+      item.type === "dialogue" || item.type === "thought" ? item.speaker : null);
+    if (v) u.voice = v;
+    const tone = (item.tone || "").toLowerCase();
+    u.rate = /shout|excit|angry|panic|urgent/.test(tone) ? 1.12
+      : /whisper|quiet|soft|sad|calm/.test(tone) ? 0.92 : 1.0;
+    if (item.speaker) {
+      let h = 0;
+      for (const c of item.speaker.toLowerCase()) h = (h * 131 + c.charCodeAt(0)) >>> 0;
+      u.pitch = 0.85 + (h % 7) * 0.05; // stable 0.85–1.15 per character
+    }
+    u.onend = done;
+    u.onerror = done;
+    speechSynthesis.speak(u);
+  }
+
+  async function playCurrent() {
+    const n = R.narr;
+    if (!n) return;
+    if (n.i >= n.queue.length) {
+      stopNarration();
+      flashHint("narration finished — ] for next chapter");
+      return;
+    }
+    const myGen = ++n.gen;
+    const item = n.queue[n.i];
+    const want = item.page - 1;
+    if (st.mode === "strip") {
+      const img = el.stage.querySelector(`img[data-i="${want}"]`);
+      if (img && want !== R.page) img.scrollIntoView({ behavior: "smooth" });
+      R.page = want;
+    } else if (want !== R.page) {
+      R.page = want;
+      renderPage();
+    }
+    el.subtitle.innerHTML =
+      (item.speaker ? `<span class="spk">${esc(item.speaker)}</span>` : "") + esc(item.text);
+    el.subtitle.style.display = "block";
+    const done = () => { if (R.narr === n && n.gen === myGen) { n.i++; playCurrent(); } };
+    if (item.audio) {
+      const src = await m.__b.file(m, `narration/${item.audio}`);
+      if (src) {
+        const a = new Audio(src);
+        n.audioEl = a;
+        a.onended = done;
+        a.onerror = () => speakItem(item, done);
+        a.play().catch(() => speakItem(item, done));
+        return;
+      }
+    }
+    speakItem(item, done);
+  }
+
+  function seekNarration(pageIdx) {
+    const n = R.narr;
+    if (!n) return;
+    n.gen++;
+    if (n.audioEl) n.audioEl.pause();
+    if (window.speechSynthesis) speechSynthesis.cancel();
+    const idx = n.queue.findIndex(q => q.page >= pageIdx + 1);
+    n.i = idx < 0 ? n.queue.length : idx;
+    playCurrent();
+  }
+
+  function stopNarration() {
+    const n = R.narr;
+    R.narr = null;
+    if (n) {
+      n.gen++;
+      if (n.audioEl) n.audioEl.pause();
+    }
+    if (window.speechSynthesis) speechSynthesis.cancel();
+    el.subtitle.style.display = "none";
+    el.narrBtn.textContent = "🔊";
+  }
+  R.stopNarration = stopNarration;
+
+  async function toggleNarration() {
+    if (R.narr) { stopNarration(); return; }
+    el.narrBtn.textContent = "⋯";
+    const data = await m.__b.json(m, `narration/${ch.dir}.json`);
+    const queue = [];
+    for (const p of (data && data.pages) || []) {
+      for (const it of p.items || []) {
+        if (it.type === "sfx" && !it.audio) continue;
+        queue.push({ ...it, page: p.page });
+      }
+    }
+    if (!queue.length) {
+      el.narrBtn.textContent = "🔊";
+      flashHint(`no narration yet — run: mangavault narrate ${m.slug}`);
+      return;
+    }
+    if (window.speechSynthesis) speechSynthesis.getVoices(); // warm the voice list
+    let i = queue.findIndex(q => q.page >= R.page + 1);
+    if (i < 0) i = 0;
+    R.narr = { queue, i, gen: 0, audioEl: null };
+    el.narrBtn.textContent = "⏹";
+    playCurrent();
+  }
 
   R.onKey = (e) => {
     if (e.target.tagName === "SELECT" || e.target.tagName === "INPUT") return;
@@ -474,6 +612,7 @@ async function renderReader(slug, chIdx) {
       case " ": if (st.mode !== "strip") { e.preventDefault(); next(); } break;
       case "]": gotoChapter(chIdx + 1); break;
       case "[": gotoChapter(chIdx - 1); break;
+      case "n": toggleNarration(); break;
       case "m": st.mode = { page: "width", width: "strip", strip: "page" }[st.mode]; saveStore(); renderPage(); break;
       case "d": st.rtl = !st.rtl; saveStore(); labels(); break;
       case "f": document.fullscreenElement ? document.exitFullscreen() : el.reader.requestFullscreen(); break;
@@ -507,6 +646,7 @@ async function renderReader(slug, chIdx) {
     saveStore(); renderPage();
   });
   el.rtl.addEventListener("click", () => { st.rtl = !st.rtl; saveStore(); labels(); });
+  el.narrBtn.addEventListener("click", toggleNarration);
   document.getElementById("help").addEventListener("click", showHelp);
 
   renderPage();
@@ -521,6 +661,7 @@ function showHelp() {
     <table>
       <tr><td><kbd>←</kbd> <kbd>→</kbd> <kbd>space</kbd></td><td>prev / next page</td></tr>
       <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>prev / next chapter</td></tr>
+      <tr><td><kbd>n</kbd></td><td>voice narration on/off (reads bubbles in order)</td></tr>
       <tr><td><kbd>m</kbd></td><td>view mode: fit page → fit width → long strip</td></tr>
       <tr><td><kbd>d</kbd></td><td>toggle reading direction (RTL for manga)</td></tr>
       <tr><td><kbd>f</kbd></td><td>fullscreen</td></tr>
@@ -542,6 +683,13 @@ function showHelp() {
 const serverBackend = {
   async cover(m) { return m.cover ? fileUrl(m.slug, m.cover) : null; },
   async pages(m, ch) { return ch.files.map(f => fileUrl(m.slug, ch.dir, f)); },
+  async file(m, rel) { return fileUrl(m.slug, ...rel.split("/")); },
+  async json(m, rel) {
+    try {
+      const r = await fetch(fileUrl(m.slug, ...rel.split("/")));
+      return r.ok ? await r.json() : null;
+    } catch (e) { return null; }
+  },
 };
 
 function folderBackend(fileMap) {
@@ -557,6 +705,12 @@ function folderBackend(fileMap) {
   return {
     async cover(m) { return m.cover ? obj(m.__prefix + m.cover) : null; },
     async pages(m, ch) { return ch.files.map(f => obj(`${m.__prefix}${ch.dir}/${f}`)); },
+    async file(m, rel) { return obj(m.__prefix + rel) || null; },
+    async json(m, rel) {
+      const f = fileMap.get(m.__prefix + rel);
+      if (!f) return null;
+      try { return JSON.parse(await f.text()); } catch (e) { return null; }
+    },
   };
 }
 
@@ -575,6 +729,15 @@ const vaultBackend = {
   },
   cover(m) { return m.cover ? this.url(`${m.slug}/${m.cover}`) : Promise.resolve(null); },
   pages(m, ch) { return Promise.all(ch.files.map(f => this.url(`${m.slug}/${ch.dir}/${f}`))); },
+  async file(m, rel) { return (await this.url(`${m.slug}/${rel}`)) || null; },
+  async json(m, rel) {
+    const v = await idb.get("pages", `${m.slug}/${rel}`);
+    if (!v) return null;
+    try {
+      const text = v instanceof Blob ? await v.text() : new TextDecoder().decode(v);
+      return JSON.parse(text);
+    } catch (e) { return null; }
+  },
 };
 
 /* ---------- IndexedDB vault ---------- */

@@ -12,6 +12,8 @@ from urllib.parse import unquote, urlsplit
 
 from .library import scan_library
 
+mimetypes.add_type("audio/mp4", ".m4a")
+
 
 def _viewer_html() -> bytes:
     return (
