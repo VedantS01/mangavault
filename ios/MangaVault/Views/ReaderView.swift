@@ -45,28 +45,29 @@ struct ReaderView: View {
     // MARK: paged
 
     private var pagedReader: some View {
-        TabView(selection: $pageIndex) {
-            ForEach(Array(pages.enumerated()), id: \.offset) { idx, url in
-                ZoomableImage(url: url, contentMode: .fit)
-                    .tag(idx)
+        GeometryReader { geo in
+            // TabView's page style gives native swipe paging + a sliding
+            // animation. Taps are added via a *simultaneous* spatial tap so
+            // they coexist with the swipe instead of blocking it.
+            TabView(selection: $pageIndex) {
+                ForEach(Array(pages.enumerated()), id: \.offset) { idx, url in
+                    ZoomableImage(url: url, contentMode: .fit)
+                        .tag(idx)
+                }
             }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .environment(\.layoutDirection, rtl ? .rightToLeft : .leftToRight)
+            .simultaneousGesture(
+                SpatialTapGesture().onEnded { value in
+                    let w = geo.size.width
+                    let x = value.location.x
+                    if x < w * 0.33 { turn(-1) }
+                    else if x > w * 0.66 { turn(1) }
+                    else { withAnimation { showUI.toggle() } }
+                }
+            )
         }
-        .tabViewStyle(.page(indexDisplayMode: .never))
-        .environment(\.layoutDirection, rtl ? .rightToLeft : .leftToRight)
         .ignoresSafeArea()
-        .overlay(tapZones)
-    }
-
-    private var tapZones: some View {
-        HStack(spacing: 0) {
-            zone { turn(-1) }          // left third
-            zone { withAnimation { showUI.toggle() } }
-            zone { turn(1) }           // right third
-        }
-    }
-
-    private func zone(_ action: @escaping () -> Void) -> some View {
-        Color.clear.contentShape(Rectangle()).onTapGesture(perform: action)
     }
 
     private func turn(_ dir: Int) {
