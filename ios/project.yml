@@ -30,3 +30,4 @@ targets:
         INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace: YES
         PRODUCT_BUNDLE_IDENTIFIER: com.vedantsaboo.mangavault
         TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_ENTITLEMENTS: MangaVault/MangaVault.entitlements
