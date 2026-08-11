@@ -34,7 +34,7 @@ jobs:
       - name: Build static site (the viewer is the whole app)
         run: |
           mkdir -p _site
-          cp src/mangavault/viewer/index.html _site/index.html
+          cp src/mangavault/viewer/* _site/
       - uses: actions/upload-pages-artifact@v3
       - uses: actions/deploy-pages@v4
         id: deployment

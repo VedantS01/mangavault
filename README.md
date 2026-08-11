@@ -15,13 +15,23 @@ No ad-ridden aggregator sites, no redirects, no tracking.
   plus a `manifest.json`) — greppable, backupable, yours.
 - **Reader**: `mangavault serve` opens a dark, keyboard-driven web reader
   on localhost. Works fully offline once downloaded.
-- **Hosted reader**: the same viewer is deployed at
-  **<https://vedants01.github.io/mangavault/>** — a static page with no
-  server. Import a `.zip` pack (made with `mangavault pack`) and it's
-  stored in that device's persistent browser storage (IndexedDB) for
-  offline reading, or browse a local library folder directly. Files
-  never leave the device; this repo contains **no manga content**, only
-  code.
+- **Hosted reader / installable app**: the same viewer is deployed at
+  **<https://vedants01.github.io/mangavault/>** — a static PWA with no
+  server. On iPhone/iPad/Android, open it and **Add to Home Screen** to
+  install it as a full-screen app (offline launch, home-screen icon).
+  Import a `.zip` pack (made with `mangavault pack`) and it's stored in
+  that device's persistent browser storage (IndexedDB) for offline
+  reading, or browse a local library folder directly. Files never leave
+  the device; this repo contains **no manga content**, only code.
+- **Search & download in the browser**: run `mangavault serve` and the
+  reader gets a **Get manga** screen — search sources and download into
+  the library from any browser (desktop, or a phone on the same wifi via
+  `--host 0.0.0.0`), no terminal needed. The static Pages build stays
+  read-only (no download endpoint) by design.
+- **Native iOS app** (`ios/`): a SwiftUI reader with native persistent
+  storage (no browser-eviction risk), on-device narration, pack import,
+  and in-app search & download. Reads the same on-disk library format.
+  See [`ios/README.md`](ios/README.md) to build in Xcode.
 
 ## Install
 
@@ -43,6 +53,41 @@ mangavault serve                                   # open the reader (http://127
 mangavault serve --host 0.0.0.0                    # …also reachable from your phone (same wifi)
 mangavault pack ao-ashi --chapters 1-50            # zip for the hosted reader's "import"
 ```
+
+### Voice narration
+
+```sh
+export GEMINI_API_KEY=...                 # free key: aistudio.google.com/apikey
+mangavault narrate ao-ashi --chapters 1-5           # transcript + baked voice clips
+mangavault narrate solo-leveling --direction ttb    # webtoons read top-to-bottom
+mangavault narrate ao-ashi --tts none               # transcript only (browser voices)
+```
+
+Each page goes through Gemini vision to produce a reading-order
+transcript (panels right-to-left then top-to-bottom for manga; bubbles
+ordered within each panel) with speaker, bubble type, and tone. With
+`--tts gemini` every line is rendered to an audio clip — one stable
+voice per character, delivery driven by the detected tone — stored
+under `<manga>/narration/`. Both phases are resumable; re-run to
+continue.
+
+**Free-tier friendly.** The default vision model is
+`gemini-flash-lite-latest` — the highest free requests-per-day tier
+(~1000/day), so it transcribes the most pages before hitting a wall.
+Transcription is one request per page, so a chapter (~15–20 pages) is
+nothing, but a whole long series can span the daily cap across several
+days — the tool estimates this up front, and when the daily quota is
+spent it stops cleanly and tells you to re-run later (progress saved).
+TTS has a much smaller free daily cap, so bake voice clips a few
+chapters at a time, or use `--tts none` and let the reader narrate with
+free, unlimited on-device voices. `--rpm` tunes pacing; `--model` /
+`--tts-model` override the models.
+
+In the reader, press **🔊** (or `n`): lines play in reading order with a
+subtitle strip, pages turn automatically, and chapters without baked
+clips fall back to the browser's best speech voices (per-character
+pitch, tone-driven pace). Narration files travel inside `mangavault
+pack` zips, so imported manga narrate on your phone too.
 
 ### Reading on your phone
 

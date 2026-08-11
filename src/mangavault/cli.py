@@ -82,6 +82,36 @@ def cmd_pack(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_narrate(args: argparse.Namespace) -> int:
+    from .narrator import Gemini, NarrationError, api_key, narrate_manga
+
+    try:
+        narrate_manga(
+            args.library,
+            args.slug,
+            chapters_spec=args.chapters,
+            tts_engine=args.tts,
+            direction=args.direction,
+            vision_model=args.model,
+            tts_model=args.tts_model,
+            rpm=args.rpm,
+            include_sfx=args.include_sfx,
+        )
+    except NarrationError as e:
+        print(f"error: {e}", file=sys.stderr)
+        if "404" in str(e) and "tts" in str(e).lower():
+            try:
+                models = Gemini(api_key()).list_tts_models()
+            except NarrationError:
+                models = []
+            if models:
+                print("available TTS models for your key:", file=sys.stderr)
+                for m in models:
+                    print(f"  --tts-model {m}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     from .server import serve
 
@@ -133,6 +163,35 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--chapters", help='selection like "1-50" (default: all downloaded)')
     p.add_argument("-o", "--output", type=Path, help="output zip path")
     p.set_defaults(func=cmd_pack)
+
+    p = sub.add_parser(
+        "narrate", help="build voice narration (transcript + TTS) for a manga"
+    )
+    p.add_argument("slug", help="library folder name (see: mangavault list)")
+    p.add_argument("--chapters", help='selection like "1-5" (default: all downloaded)')
+    p.add_argument(
+        "--tts",
+        choices=["gemini", "none"],
+        default="gemini",
+        help="voice engine: gemini bakes audio clips; none = transcript only "
+        "(reader falls back to browser speech)",
+    )
+    p.add_argument(
+        "--direction",
+        choices=["rtl", "ttb"],
+        default="rtl",
+        help="reading order: rtl = manga (right-to-left panels), "
+        "ttb = webtoon/manhwa (top-to-bottom)",
+    )
+    from .narrator import DEFAULT_TTS_MODEL, DEFAULT_VISION_MODEL
+
+    p.add_argument("--model", default=DEFAULT_VISION_MODEL, help="vision model")
+    p.add_argument("--tts-model", default=DEFAULT_TTS_MODEL, help="TTS model")
+    p.add_argument("--rpm", type=float, default=8.0, help="max Gemini requests/min")
+    p.add_argument(
+        "--include-sfx", action="store_true", help="also voice sound effects"
+    )
+    p.set_defaults(func=cmd_narrate)
 
     p = sub.add_parser("serve", help="open the offline reader")
     p.add_argument("--port", type=int, default=8787)

@@ -40,6 +40,17 @@ def pack_manga(
                 page = manga_dir / ch["dir"] / name
                 if page.is_file():
                     z.write(page, f"{slug}/{ch['dir']}/{name}")
+        # narration (transcripts + voice clips), when present
+        narr_dir = manga_dir / "narration"
+        for ch in chapters:
+            j = narr_dir / f"{ch['dir']}.json"
+            if j.is_file():
+                z.write(j, f"{slug}/narration/{j.name}")
+            clip_dir = narr_dir / ch["dir"]
+            if clip_dir.is_dir():
+                for clip in sorted(clip_dir.iterdir()):
+                    if clip.is_file():
+                        z.write(clip, f"{slug}/narration/{ch['dir']}/{clip.name}")
 
     if out.stat().st_size >= ZIP64_LIMIT:
         print(
