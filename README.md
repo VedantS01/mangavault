@@ -28,6 +28,10 @@ No ad-ridden aggregator sites, no redirects, no tracking.
   the library from any browser (desktop, or a phone on the same wifi via
   `--host 0.0.0.0`), no terminal needed. The static Pages build stays
   read-only (no download endpoint) by design.
+- **Native iOS app** (`ios/`): a SwiftUI reader with native persistent
+  storage (no browser-eviction risk), on-device narration, pack import,
+  and in-app search & download. Reads the same on-disk library format.
+  See [`ios/README.md`](ios/README.md) to build in Xcode.
 
 ## Install
 

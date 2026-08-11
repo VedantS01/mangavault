@@ -1,0 +1,6 @@
+# XcodeGen generates the project from project.yml — don't commit it.
+MangaVault.xcodeproj/
+build/
+DerivedData/
+*.xcuserstate
+.DS_Store
