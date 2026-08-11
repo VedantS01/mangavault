@@ -9,8 +9,17 @@ No ad-ridden aggregator sites, no redirects, no tracking.
     licensed in English often have most English chapters delisted.
   - `weebcentral` — full English catalogs for series MangaDex has delisted
     (this is how Ao Ashi's 411 chapters were fetched).
+  - `asura` — [Asura Scans](https://asurascans.com), a large manhwa
+    scanlator (leveling / tower / regression genre). Server-rendered, so
+    it scrapes cleanly over plain HTTP; pages are `.webp`, read best in
+    long-strip mode.
 
-  Downloads are rate-limited, resumable, and re-runnable.
+  Downloads are rate-limited, resumable, and re-runnable. Adding a source
+  is one module implementing `search / manga / chapters / page_urls /
+  fetch_bytes` plus a `SOURCES` entry in `cli.py`. Sources that sit behind
+  a Cloudflare bot-challenge (Comick's chapter API, the Manganato family)
+  or that render content only via JavaScript (Bato) aren't included —
+  they'd need a headless-browser/solver layer.
 - **Library**: plain files on disk (`~/MangaVault/<manga>/ch-0001/001.jpg`
   plus a `manifest.json`) — greppable, backupable, yours.
 - **Reader**: `mangavault serve` opens a dark, keyboard-driven web reader
