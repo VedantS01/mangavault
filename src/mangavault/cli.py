@@ -8,10 +8,11 @@ from pathlib import Path
 
 from .downloader import download_manga
 from .library import default_root, parse_chapter_selection, scan_library
+from .asura import Asura
 from .mangadex import ALL_RATINGS, DEFAULT_RATINGS, MangaDex, MangaDexError
 from .weebcentral import WeebCentral
 
-SOURCES = {"mangadex": MangaDex, "weebcentral": WeebCentral}
+SOURCES = {"mangadex": MangaDex, "weebcentral": WeebCentral, "asura": Asura}
 
 
 def open_source(args: argparse.Namespace):

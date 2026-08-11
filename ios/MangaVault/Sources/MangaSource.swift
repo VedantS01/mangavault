@@ -44,9 +44,13 @@ enum SourceError: LocalizedError {
 
 enum Sources {
     static func make(_ name: String) -> MangaSource {
-        name == "mangadex" ? MangaDexClient() : WeebCentralClient()
+        switch name {
+        case "mangadex": return MangaDexClient()
+        case "asura": return AsuraClient()
+        default: return WeebCentralClient()
+        }
     }
-    static let all = ["weebcentral", "mangadex"]
+    static let all = ["weebcentral", "asura", "mangadex"]
 }
 
 func chapterSortKey(_ number: String?) -> Double {
