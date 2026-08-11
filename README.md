@@ -15,13 +15,19 @@ No ad-ridden aggregator sites, no redirects, no tracking.
   plus a `manifest.json`) — greppable, backupable, yours.
 - **Reader**: `mangavault serve` opens a dark, keyboard-driven web reader
   on localhost. Works fully offline once downloaded.
-- **Hosted reader**: the same viewer is deployed at
-  **<https://vedants01.github.io/mangavault/>** — a static page with no
-  server. Import a `.zip` pack (made with `mangavault pack`) and it's
-  stored in that device's persistent browser storage (IndexedDB) for
-  offline reading, or browse a local library folder directly. Files
-  never leave the device; this repo contains **no manga content**, only
-  code.
+- **Hosted reader / installable app**: the same viewer is deployed at
+  **<https://vedants01.github.io/mangavault/>** — a static PWA with no
+  server. On iPhone/iPad/Android, open it and **Add to Home Screen** to
+  install it as a full-screen app (offline launch, home-screen icon).
+  Import a `.zip` pack (made with `mangavault pack`) and it's stored in
+  that device's persistent browser storage (IndexedDB) for offline
+  reading, or browse a local library folder directly. Files never leave
+  the device; this repo contains **no manga content**, only code.
+- **Search & download in the browser**: run `mangavault serve` and the
+  reader gets a **Get manga** screen — search sources and download into
+  the library from any browser (desktop, or a phone on the same wifi via
+  `--host 0.0.0.0`), no terminal needed. The static Pages build stays
+  read-only (no download endpoint) by design.
 
 ## Install
 

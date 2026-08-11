@@ -43,6 +43,7 @@ def download_manga(
     root: Path,
     select: Callable[[str | None], bool],
     data_saver: bool = False,
+    log: Callable[[str], None] = _log,
 ) -> dict[str, Any]:
     slug = slugify(manga["title"])
     manga_dir = root / slug
@@ -64,9 +65,9 @@ def download_manga(
     if manga.get("cover_url") and not cover_path.exists():
         try:
             cover_path.write_bytes(dex.fetch_bytes(manga["cover_url"]))
-            _log(f"  cover -> {cover_path.name}")
+            log(f"  cover -> {cover_path.name}")
         except MangaDexError as e:
-            _log(f"  cover download failed ({e}); continuing without it")
+            log(f"  cover download failed ({e}); continuing without it")
     if cover_path.exists():
         manifest["cover"] = "cover.jpg"
 
@@ -74,7 +75,7 @@ def download_manga(
     downloadable = [ch for ch in wanted if not ch["external"]]
     skipped_external = len(wanted) - len(downloadable)
     if skipped_external:
-        _log(
+        log(
             f"  note: {skipped_external} chapter(s) are external "
             "(official-publisher links) and cannot be downloaded"
         )
@@ -92,11 +93,11 @@ def download_manga(
             skipped += 1
             continue
 
-        _log(f"  [{i}/{len(downloadable)}] {label} ({ch['pages'] or '?'} pages) ...")
+        log(f"  [{i}/{len(downloadable)}] {label} ({ch['pages'] or '?'} pages) ...")
         try:
             urls = dex.page_urls(ch["id"], data_saver=data_saver)
         except MangaDexError as e:
-            _log(f"    failed to resolve pages: {e}")
+            log(f"    failed to resolve pages: {e}")
             failed += 1
             continue
 
@@ -115,7 +116,7 @@ def download_manga(
                 for fut in futures:
                     fut.result()
         except MangaDexError as e:
-            _log(f"    failed: {e}")
+            log(f"    failed: {e}")
             failed += 1
             continue
 
@@ -140,10 +141,10 @@ def download_manga(
         existing.values(), key=lambda c: chapter_sort_key(c["number"])
     )
     save_manifest(manga_dir, manifest)
-    _log(
+    log(
         f"  done: {done} downloaded, {skipped} already present, {failed} failed "
         f"-> {manga_dir}"
     )
     if failed:
-        _log("  re-run the same command to retry failed chapters", )
+        log("  re-run the same command to retry failed chapters", )
     return manifest

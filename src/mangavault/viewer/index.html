@@ -2,7 +2,15 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0e1013">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="MangaVault">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" type="image/png" href="icon-192.png">
 <title>MangaVault</title>
 <style>
   :root {
@@ -99,6 +107,26 @@
   .pick-btn:hover { filter: brightness(1.15); }
   .picker .hint { font-size: 13px; }
   .picker code { background: var(--card); padding: 2px 8px; border-radius: 6px; }
+
+  /* ---- search & download ---- */
+  .sform { display: flex; gap: 10px; margin: 14px 0 6px; flex-wrap: wrap; }
+  .sform input[type=search] { flex: 1; min-width: 200px; max-width: none; }
+  .srow {
+    display: flex; gap: 14px; align-items: center; padding: 10px 4px;
+    border-bottom: 1px solid var(--line);
+  }
+  .srow img { width: 46px; aspect-ratio: 2/3; object-fit: cover; border-radius: 6px; }
+  .srow .stitle { flex: 1; min-width: 140px; }
+  .srow .smeta { color: var(--muted); font-size: 12px; }
+  .srow input.chsel {
+    font: inherit; color: var(--text); background: var(--card);
+    border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px;
+    width: 110px;
+  }
+  .jobrow { padding: 8px 4px; border-bottom: 1px solid var(--line); font-size: 14px; }
+  .jobrow .jlog { color: var(--muted); font-size: 12px; }
+  .jobrow .ok { color: var(--good); }
+  .jobrow .err { color: #e8635a; }
 
   /* ---- manga detail ---- */
   .detail { display: flex; gap: 24px; margin-top: 8px; flex-wrap: wrap; }
@@ -226,6 +254,7 @@ function route() {
   if (parts[0] === "m" && parts[1]) renderManga(decodeURIComponent(parts[1]));
   else if (parts[0] === "r" && parts[1] && parts[2] !== undefined)
     renderReader(decodeURIComponent(parts[1]), parseInt(parts[2], 10));
+  else if (parts[0] === "add") renderSearch();
   else renderLibrary();
 }
 window.addEventListener("hashchange", route);
@@ -257,6 +286,7 @@ function renderLibrary(filter) {
       <h1>MangaVault</h1>
       <span class="sub">${library.length} title${library.length === 1 ? "" : "s"} · offline · ad-free</span>
       <span style="flex:1"></span>
+      ${serverCaps ? `<button class="primary" data-nav="add" title="Search sources and download">⤓ get manga</button>` : ""}
       <button data-act="import" title="Import a .zip manga pack into this device">＋ import</button>
       <button data-act="folder" title="Browse a local library folder">folder</button>
     </header>
@@ -948,6 +978,8 @@ function wireImportControls() {
     b.addEventListener("click", () => ip.click()));
   document.querySelectorAll("[data-act=folder]").forEach((b) =>
     b.addEventListener("click", () => ifo.click()));
+  document.querySelectorAll("[data-nav=add]").forEach((b) =>
+    b.addEventListener("click", () => { location.hash = "#/add"; }));
   if (ip) ip.addEventListener("change", (e) => importPacks(e.target.files));
   if (ifo) ifo.addEventListener("change", (e) => openFolder(e.target.files));
 }
@@ -978,6 +1010,7 @@ function renderPicker(msg) {
          this page has no server.</p>
       ${msg ? `<p class="warn">${esc(msg)}</p>` : ""}
       <p>
+        ${serverCaps ? `<button class="pick-btn" data-nav="add">Search &amp; download</button>` : ""}
         <button class="pick-btn" data-act="import">Import manga pack (.zip)</button>
         <button class="pick-btn" data-act="folder">Open library folder</button>
       </p>
@@ -995,16 +1028,122 @@ function renderPicker(msg) {
   showStorageEstimate();
 }
 
+/* ---------- search & download (server mode) ---------- */
+let jobsTimer = null;
+let jobsWereRunning = false;
+
+function stopJobsPoll() {
+  if (jobsTimer) { clearInterval(jobsTimer); jobsTimer = null; }
+}
+
+async function refreshJobs() {
+  const box = document.getElementById("djobs");
+  if (!box) { stopJobsPoll(); return; }
+  try {
+    const jobs = await (await fetch("/api/jobs")).json();
+    if (!jobs.length) { box.innerHTML = `<p class="smeta">no downloads yet</p>`; }
+    else {
+      box.innerHTML = jobs.map(j => `
+        <div class="jobrow">
+          <span class="${j.status === "done" ? "ok" : j.status === "error" ? "err" : ""}">
+            ${j.status === "running" ? "⏳" : j.status === "done" ? "✓" : "✗"}
+          </span>
+          ${esc(j.title)}
+          <div class="jlog">${esc((j.log || []).slice(-1)[0] || "")}</div>
+        </div>`).join("");
+    }
+    const running = jobs.some(j => j.status === "running");
+    if (running) {
+      jobsWereRunning = true;
+    } else if (jobsWereRunning) {
+      // a download just finished: refresh library data, keep this view
+      jobsWereRunning = false;
+      await bootData();
+      if (!location.hash.startsWith("#/add")) route();
+    }
+  } catch (e) { /* server went away */ }
+}
+
+function startJobsPoll() {
+  if (!jobsTimer) jobsTimer = setInterval(refreshJobs, 2000);
+  refreshJobs();
+}
+
+function renderSearch() {
+  teardownReader();
+  if (!serverCaps) { location.hash = ""; return; }
+  const srcs = serverCaps.sources || ["weebcentral", "mangadex"];
+  app.innerHTML = `<div class="wrap">
+    <a class="crumb" href="#">← Library</a>
+    <h2>Get manga</h2>
+    <form class="sform" id="sform">
+      <input type="search" id="q" placeholder="Search title…" autocomplete="off">
+      <select id="src">${srcs.map(s =>
+        `<option value="${esc(s)}" ${s === "weebcentral" ? "selected" : ""}>${esc(s)}</option>`).join("")}</select>
+      <button class="primary">Search</button>
+    </form>
+    <p class="smeta" id="sstatus" style="color:var(--muted);font-size:13px"></p>
+    <div id="sresults"></div>
+    <h3 style="margin-top:28px">Downloads</h3>
+    <div id="djobs"></div>
+  </div>`;
+  const status = (t) => { document.getElementById("sstatus").textContent = t; };
+  document.getElementById("sform").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const q = document.getElementById("q").value.trim();
+    const src = document.getElementById("src").value;
+    if (!q) return;
+    status("searching " + src + " …");
+    try {
+      const r = await fetch(`/api/search?q=${encodeURIComponent(q)}&source=${encodeURIComponent(src)}`);
+      const data = await r.json();
+      if (data.error) { status(data.error); return; }
+      const res = data.results || [];
+      status(res.length ? "" : "no results");
+      document.getElementById("sresults").innerHTML = res.map((m, i) => `
+        <div class="srow" data-i="${i}">
+          ${m.cover_url ? `<img src="${esc(m.cover_url)}" alt="" loading="lazy">` : `<div style="width:46px"></div>`}
+          <div class="stitle">${esc(m.title)}
+            <div class="smeta">${esc(m.status || "")}${m.year ? " · " + m.year : ""}</div>
+          </div>
+          <input class="chsel" placeholder="chapters: all" title='e.g. "1-50"'>
+          <button class="primary dlbtn">Download</button>
+        </div>`).join("");
+      document.querySelectorAll(".srow .dlbtn").forEach((b) =>
+        b.addEventListener("click", async () => {
+          const row = b.closest(".srow");
+          const m = res[parseInt(row.dataset.i, 10)];
+          const chapters = row.querySelector(".chsel").value.trim() || null;
+          b.disabled = true;
+          b.textContent = "queued";
+          await fetch("/api/download", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id: m.id, source: src, chapters }),
+          });
+          startJobsPoll();
+        }));
+    } catch (err) { status("search failed: " + err.message); }
+  });
+  startJobsPoll();
+  document.getElementById("q").focus();
+}
+
 /* ---------- boot ---------- */
 let ready = false;
 let folderEntries = [];
+let serverCaps = null; // {download, sources} when a mangavault server is behind us
 
-async function boot(keepView) {
+async function bootData() {
   const entries = [];
   try {
     const r = await fetch("/api/library");
     if (r.ok) {
       for (const m of await r.json()) { m.__b = serverBackend; entries.push(m); }
+      try {
+        const c = await fetch("/api/caps");
+        serverCaps = c.ok ? await c.json() : null;
+      } catch (e) { serverCaps = null; }
     }
   } catch (e) { /* static hosting: no server */ }
   try {
@@ -1022,10 +1161,19 @@ async function boot(keepView) {
   entries.sort((a, b) => a.title.localeCompare(b.title));
   library = entries;
   ready = true;
+}
+
+async function boot(keepView) {
+  await bootData();
   route();
 }
 
 boot();
+
+/* ---------- PWA: offline app shell (https only, e.g. GitHub Pages) ---------- */
+if ("serviceWorker" in navigator && location.protocol === "https:") {
+  navigator.serviceWorker.register("sw.js").catch(() => {});
+}
 </script>
 </body>
 </html>

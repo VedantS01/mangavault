@@ -35,7 +35,7 @@ import httpx
 from .library import load_manifest, parse_chapter_selection
 
 API = "https://generativelanguage.googleapis.com/v1beta"
-DEFAULT_VISION_MODEL = "gemini-3.5-flash"
+DEFAULT_VISION_MODEL = "gemini-flash-latest"
 DEFAULT_TTS_MODEL = "gemini-2.5-flash-preview-tts"
 
 NARRATOR_VOICE = "Charon"
