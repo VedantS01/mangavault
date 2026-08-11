@@ -65,7 +65,19 @@ ordered within each panel) with speaker, bubble type, and tone. With
 `--tts gemini` every line is rendered to an audio clip — one stable
 voice per character, delivery driven by the detected tone — stored
 under `<manga>/narration/`. Both phases are resumable; re-run to
-continue. Free-tier rate limits are respected (`--rpm` to tune).
+continue.
+
+**Free-tier friendly.** The default vision model is
+`gemini-flash-lite-latest` — the highest free requests-per-day tier
+(~1000/day), so it transcribes the most pages before hitting a wall.
+Transcription is one request per page, so a chapter (~15–20 pages) is
+nothing, but a whole long series can span the daily cap across several
+days — the tool estimates this up front, and when the daily quota is
+spent it stops cleanly and tells you to re-run later (progress saved).
+TTS has a much smaller free daily cap, so bake voice clips a few
+chapters at a time, or use `--tts none` and let the reader narrate with
+free, unlimited on-device voices. `--rpm` tunes pacing; `--model` /
+`--tts-model` override the models.
 
 In the reader, press **🔊** (or `n`): lines play in reading order with a
 subtitle strip, pages turn automatically, and chapters without baked

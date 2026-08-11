@@ -34,6 +34,38 @@ def test_voice_assignment_stable_and_in_palette():
     assert voice_for_speaker("Ashito") in VOICE_PALETTE
 
 
+class _Resp:
+    def __init__(self, text, obj):
+        self.text = text
+        self._obj = obj
+
+    def json(self):
+        return self._obj
+
+
+def test_daily_quota_detection():
+    from mangavault.narrator import _is_daily_quota
+
+    per_day = _Resp(
+        '{"error":{"details":[{"violations":[{"quotaId":'
+        '"GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}]}}',
+        {"error": {"details": [
+            {"violations": [{"quotaId": "GenerateRequestsPerDayPerProject-FreeTier"}]}]}},
+    )
+    per_min = _Resp(
+        '{"error":{"details":[{"violations":[{"quotaId":'
+        '"GenerateRequestsPerMinutePerProjectPerModel-FreeTier"}],'
+        '"retryDelay":"31s"}]}}',
+        {"error": {"details": [
+            {"violations": [{"quotaId": "GenerateRequestsPerMinute-FreeTier"}],
+             "retryDelay": "31s"}]}},
+    )
+    long_retry = _Resp('{"error":{}}', {"error": {"details": [{"retryDelay": "3600s"}]}})
+    assert _is_daily_quota(per_day) is True
+    assert _is_daily_quota(per_min) is False
+    assert _is_daily_quota(long_retry) is True
+
+
 def test_style_prompt_by_type():
     assert style_prompt({"type": "dialogue", "text": "Hi", "tone": "excited"}).startswith(
         "Say this manga dialogue line in a excited voice"

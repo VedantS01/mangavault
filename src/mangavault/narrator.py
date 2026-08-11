@@ -35,8 +35,28 @@ import httpx
 from .library import load_manifest, parse_chapter_selection
 
 API = "https://generativelanguage.googleapis.com/v1beta"
-DEFAULT_VISION_MODEL = "gemini-flash-latest"
+# Free-tier picks. The "-latest" aliases track Google's current models so
+# they don't 404 as generations roll over (pinned 2.5 names are already
+# closed to new keys now that Gemini 3 has shipped). flash-lite sits in the
+# highest free requests-per-day tier and is vision-capable, so it maximises
+# pages transcribed per day. Bump to gemini-flash-latest with --model for
+# higher transcription quality at a lower daily ceiling.
+DEFAULT_VISION_MODEL = "gemini-flash-lite-latest"
+# TTS has a much smaller free daily cap and each line spends audio tokens
+# against the per-minute token budget; flash-tts is the higher-limit option.
 DEFAULT_TTS_MODEL = "gemini-2.5-flash-preview-tts"
+
+# Documented free-tier requests/day by model, for an up-front estimate only;
+# the real ceiling is whatever the API enforces (and Google adjusts these).
+FREE_TIER_RPD = {
+    "gemini-flash-lite-latest": 1000,
+    "gemini-3.1-flash-lite-preview": 1000,
+    "gemini-flash-latest": 250,
+    "gemini-2.5-flash": 250,
+    "gemini-3-flash-preview": 250,
+    "gemini-2.5-flash-lite": 1000,
+    "gemini-2.5-pro": 100,
+}
 
 NARRATOR_VOICE = "Charon"
 VOICE_PALETTE = [
@@ -91,6 +111,10 @@ class NarrationError(RuntimeError):
     pass
 
 
+class QuotaExhaustedError(NarrationError):
+    """Free-tier daily quota is spent — retrying now won't help; resume later."""
+
+
 def api_key() -> str:
     key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
     if not key:
@@ -100,6 +124,35 @@ def api_key() -> str:
             "  export GEMINI_API_KEY=...\n"
         )
     return key
+
+
+def _is_daily_quota(resp: httpx.Response) -> bool:
+    """True when a 429 is a per-day quota rather than a per-minute burst.
+
+    Google returns structured QuotaFailure details; per-day violations carry
+    a 'PerDay' quota id / 'per day' text, and RetryInfo asks for a long wait.
+    """
+    body = resp.text or ""
+    low = body.lower()
+    if "perday" in low.replace("_", "") or "per day" in low or "requests per day" in low:
+        return True
+    try:
+        details = resp.json().get("error", {}).get("details", [])
+        for d in details:
+            for viol in d.get("violations", []):
+                blob = json.dumps(viol).lower()
+                if "perday" in blob.replace("_", "") or "day" in blob:
+                    return True
+            retry = d.get("retryDelay", "")
+            if isinstance(retry, str) and retry.endswith("s"):
+                try:
+                    if float(retry[:-1]) > 300:  # >5 min → daily-scale wait
+                        return True
+                except ValueError:
+                    pass
+    except (ValueError, AttributeError):
+        pass
+    return False
 
 
 def voice_for_speaker(speaker: str | None) -> str:
@@ -167,6 +220,18 @@ class Gemini:
                 time.sleep(min(2**attempt, 30))
                 continue
             if resp.status_code == 429:
+                if _is_daily_quota(resp):
+                    # Per-day cap: backing off for seconds is pointless. Stop
+                    # cleanly; narrate_manga has saved progress and can resume.
+                    raise QuotaExhaustedError(
+                        "hit the free-tier daily quota for this model. Progress "
+                        "is saved — re-run the same command later (quota resets "
+                        "daily, ~midnight Pacific) to continue where it stopped.\n"
+                        "  • larger daily budget: --model gemini-2.5-flash-lite "
+                        "(1000/day) for transcription\n"
+                        "  • skip baked audio: --tts none (the reader still "
+                        "narrates with free on-device voices)"
+                    )
                 delay = float(resp.headers.get("Retry-After") or min(15 * (attempt + 1), 90))
                 time.sleep(delay)
                 continue
@@ -310,6 +375,41 @@ def narrate_manga(
     gem = client or Gemini(api_key(), rpm=rpm)
     (manga_dir / "narration").mkdir(exist_ok=True)
 
+    # --- preflight: how many calls, vs the free daily budget? ---
+    pages_todo = 0
+    for ch in chapters:
+        jpath = narration_json_path(manga_dir, ch["dir"])
+        done = set()
+        if jpath.is_file():
+            try:
+                done = {p["page"] for p in json.loads(jpath.read_text())["pages"]}
+            except (OSError, json.JSONDecodeError, KeyError):
+                pass
+        pages_todo += sum(1 for i in range(1, len(ch["files"]) + 1) if i not in done)
+    cap = FREE_TIER_RPD.get(vision_model)
+    if pages_todo:
+        note = f"{pages_todo} page(s) left to transcribe"
+        if cap and pages_todo > cap:
+            days = -(-pages_todo // cap)  # ceil
+            note += (f" — exceeds the ~{cap}/day free cap for {vision_model}; "
+                     f"this spans ~{days} days and resumes automatically each run")
+        elif cap:
+            note += f" (free cap ~{cap}/day for {vision_model})"
+        _log(note)
+
+    try:
+        _run_narration(
+            gem, manga_dir, chapters, direction, tts_engine, vision_model,
+            tts_model, include_sfx,
+        )
+    except QuotaExhaustedError as e:
+        _log(f"\nstopped: {e}")
+        return
+    _log("narration ready — open the reader and press the 🔊 button")
+
+
+def _run_narration(gem, manga_dir, chapters, direction, tts_engine, vision_model,
+                   tts_model, include_sfx):
     for ci, ch in enumerate(chapters, 1):
         label = f"Ch. {ch['number']}" if ch["number"] is not None else ch["dir"]
         jpath = narration_json_path(manga_dir, ch["dir"])
@@ -364,5 +464,3 @@ def narrate_manga(
                 _log(f"    {n}/{len(pending)} clips")
         jpath.write_text(json.dumps(narr, ensure_ascii=False, indent=1),
                          encoding="utf-8")
-
-    _log("narration ready — open the reader and press the 🔊 button")
