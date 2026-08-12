@@ -15,12 +15,18 @@ final class Downloader: ObservableObject {
     @Published var jobs: [Job] = []
     var libraryRoot: URL?
     var onLibraryChanged: (() -> Void)?
+    private var tasks: [UUID: Task<Void, Never>] = [:]
 
     func enqueue(source sourceName: String, result: SearchResult, chapters spec: String?) {
         let job = Job(title: result.title, status: "running", detail: "starting…")
         jobs.insert(job, at: 0)
         let id = job.id
-        Task { await run(jobID: id, sourceName: sourceName, result: result, spec: spec) }
+        tasks[id] = Task { await run(jobID: id, sourceName: sourceName, result: result, spec: spec) }
+    }
+
+    func cancel(_ id: UUID) {
+        tasks[id]?.cancel()
+        update(id, status: "error", detail: "cancelled")
     }
 
     private func update(_ id: UUID, status: String? = nil, detail: String? = nil) {
@@ -60,6 +66,7 @@ final class Downloader: ObservableObject {
             var haveDirs = Set(manifest.chapters.map { $0.dir })
 
             for (i, ch) in chapters.enumerated() {
+                if Task.isCancelled { return }
                 let dir = chapterDirName(ch.number, id: ch.id)
                 if haveDirs.contains(dir) { continue }
                 update(jobID, detail: "ch \(ch.number ?? "?") (\(i + 1)/\(chapters.count))")
@@ -84,6 +91,13 @@ final class Downloader: ObservableObject {
                 haveDirs.insert(dir)
                 try writeManifest(manifest, to: manifestURL)
                 onLibraryChanged?()
+
+                // back up this chapter to iCloud (if enabled + under the cap)
+                do {
+                    try await CacheManager.shared.backup(slug: slug, dir: dir, files: files)
+                } catch {
+                    update(jobID, detail: "iCloud: \(error.localizedDescription)")
+                }
             }
             update(jobID, status: "done", detail: "\(manifest.chapters.count) chapters")
             onLibraryChanged?()

@@ -7,6 +7,7 @@ struct LibraryView: View {
     @State private var filter = ""
     @State private var showImporter = false
     @State private var showSearch = false
+    @State private var showCloud = false
     @State private var importStatus: String?
 
     private let columns = [GridItem(.adaptive(minimum: 150, maximum: 220), spacing: 16)]
@@ -43,11 +44,13 @@ struct LibraryView: View {
             .navigationDestination(for: Manifest.self) { MangaDetailView(manga: $0) }
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button { showCloud = true } label: { Image(systemName: "icloud") }
                     Button { showSearch = true } label: { Image(systemName: "magnifyingglass") }
                     Button { showImporter = true } label: { Image(systemName: "square.and.arrow.down") }
                 }
             }
             .sheet(isPresented: $showSearch) { SearchView().environmentObject(store) }
+            .sheet(isPresented: $showCloud) { CloudView().environmentObject(store) }
             .fileImporter(isPresented: $showImporter,
                           allowedContentTypes: [.zip, UTType(filenameExtension: "cbz") ?? .zip],
                           allowsMultipleSelection: true) { handleImport($0) }

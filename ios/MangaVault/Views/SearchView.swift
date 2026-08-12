@@ -50,6 +50,12 @@ struct SearchView: View {
                                     Text(job.title)
                                     Text(job.detail).font(.caption).foregroundStyle(Theme.muted)
                                 }
+                                Spacer()
+                                if job.status == "running" {
+                                    Button { downloader.cancel(job.id) } label: {
+                                        Image(systemName: "stop.circle")
+                                    }.buttonStyle(.borderless).foregroundStyle(Theme.muted)
+                                }
                             }
                         }
                     }

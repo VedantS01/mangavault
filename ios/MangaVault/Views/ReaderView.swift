@@ -14,6 +14,8 @@ struct ReaderView: View {
     @State private var mode = "page"      // page | strip
     @State private var rtl = true
     @State private var pages: [URL] = []
+    @State private var loading = false
+    @State private var loadError: String?
 
     private var chapter: Chapter { manga.chapters[target.chapterIndex] }
 
@@ -27,6 +29,21 @@ struct ReaderView: View {
                 pagedReader
             }
 
+            if loading {
+                VStack(spacing: 10) {
+                    ProgressView().tint(.white)
+                    Text("Fetching chapter…").font(.footnote).foregroundStyle(Theme.muted)
+                }
+            }
+            if let err = loadError {
+                VStack(spacing: 12) {
+                    Image(systemName: "wifi.slash").font(.largeTitle).foregroundStyle(Theme.muted)
+                    Text(err).font(.footnote).foregroundStyle(Theme.muted)
+                        .multilineTextAlignment(.center).padding(.horizontal, 40)
+                    Button("Back") { dismiss() }.buttonStyle(.bordered)
+                }
+            }
+
             VStack {
                 if showUI { topBar.transition(.move(edge: .top).combined(with: .opacity)) }
                 Spacer()
@@ -35,7 +52,13 @@ struct ReaderView: View {
         }
         .statusBarHidden(!showUI)
         .onAppear(perform: setup)
-        .onDisappear { narrator.stop(); saveProgress() }
+        .onDisappear {
+            narrator.stop(); saveProgress()
+            let ch = chapter
+            if progress.progress(manga.slug).read.contains(ch.dir) {
+                CacheManager.shared.evictIfBacked(manga.slug, ch.dir)
+            }
+        }
         .onChange(of: pageIndex) { _, newValue in
             saveProgress()
             if narrator.isPlaying { narrator.seek(toPage: newValue + 1) }
@@ -45,28 +68,29 @@ struct ReaderView: View {
     // MARK: paged
 
     private var pagedReader: some View {
-        TabView(selection: $pageIndex) {
-            ForEach(Array(pages.enumerated()), id: \.offset) { idx, url in
-                ZoomableImage(url: url, contentMode: .fit)
-                    .tag(idx)
+        GeometryReader { geo in
+            // TabView's page style gives native swipe paging + a sliding
+            // animation. Taps are added via a *simultaneous* spatial tap so
+            // they coexist with the swipe instead of blocking it.
+            TabView(selection: $pageIndex) {
+                ForEach(Array(pages.enumerated()), id: \.offset) { idx, url in
+                    ZoomableImage(url: url, contentMode: .fit)
+                        .tag(idx)
+                }
             }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .environment(\.layoutDirection, rtl ? .rightToLeft : .leftToRight)
+            .simultaneousGesture(
+                SpatialTapGesture().onEnded { value in
+                    let w = geo.size.width
+                    let x = value.location.x
+                    if x < w * 0.33 { turn(-1) }
+                    else if x > w * 0.66 { turn(1) }
+                    else { withAnimation { showUI.toggle() } }
+                }
+            )
         }
-        .tabViewStyle(.page(indexDisplayMode: .never))
-        .environment(\.layoutDirection, rtl ? .rightToLeft : .leftToRight)
         .ignoresSafeArea()
-        .overlay(tapZones)
-    }
-
-    private var tapZones: some View {
-        HStack(spacing: 0) {
-            zone { turn(-1) }          // left third
-            zone { withAnimation { showUI.toggle() } }
-            zone { turn(1) }           // right third
-        }
-    }
-
-    private func zone(_ action: @escaping () -> Void) -> some View {
-        Color.clear.contentShape(Rectangle()).onTapGesture(perform: action)
     }
 
     private func turn(_ dir: Int) {
@@ -168,15 +192,41 @@ struct ReaderView: View {
     private func loadChapter(_ idx: Int, page: Int) {
         guard manga.chapters.indices.contains(idx) else { return }
         target.chapterIndex = idx
-        pages = store.pageURLs(manga, manga.chapters[idx])
-        pageIndex = min(max(page, 0), max(pages.count - 1, 0))
-        saveProgress()
+        let ch = manga.chapters[idx]
+        loadError = nil
+        // fast path: already on disk
+        if CacheManager.shared.localExists(manga.slug, ch.dir) {
+            pages = store.pageURLs(manga, ch)
+            pageIndex = min(max(page, 0), max(pages.count - 1, 0))
+            saveProgress()
+            return
+        }
+        // slow path: pull from iCloud, or re-download from source
+        loading = true
+        pages = []
+        Task {
+            do {
+                try await CacheManager.shared.ensureLocal(manga: manga, chapter: ch)
+                pages = store.pageURLs(manga, ch)
+                pageIndex = min(max(page, 0), max(pages.count - 1, 0))
+                loading = false
+                saveProgress()
+            } catch {
+                loading = false
+                loadError = error.localizedDescription
+            }
+        }
     }
 
     private func gotoChapter(_ idx: Int, lastPage: Bool) {
         guard manga.chapters.indices.contains(idx) else { dismiss(); return }
         narrator.stop()
-        loadChapter(idx, page: lastPage ? max(store.pageURLs(manga, manga.chapters[idx]).count - 1, 0) : 0)
+        // evict the chapter we're leaving if it's read and safely in iCloud
+        let leaving = chapter
+        if progress.progress(manga.slug).read.contains(leaving.dir) {
+            CacheManager.shared.evictIfBacked(manga.slug, leaving.dir)
+        }
+        loadChapter(idx, page: lastPage ? Int.max : 0)
     }
 
     private func toggleNarration() {
