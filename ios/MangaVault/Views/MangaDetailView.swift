@@ -73,7 +73,18 @@ struct MangaDetailView: View {
                                 Image(systemName: "checkmark").font(.caption).foregroundStyle(Theme.good)
                             }
                         }
-                    }.buttonStyle(.plain)
+                    }
+                    .buttonStyle(.plain)
+                    .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                        Button { markReadUpTo(idx) } label: {
+                            Label("Read to here", systemImage: "checkmark")
+                        }.tint(Theme.good)
+                    }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button { markUnreadFrom(idx) } label: {
+                            Label("Unread from here", systemImage: "circle")
+                        }.tint(.orange)
+                    }
                 }
             }
         }
@@ -107,6 +118,18 @@ struct MangaDetailView: View {
     private func markAllRead() {
         progress.update(manga.slug) { p in
             for ch in manga.chapters { p.read.insert(ch.dir) }
+        }
+    }
+    private func markReadUpTo(_ idx: Int) {
+        progress.update(manga.slug) { p in
+            for i in 0...idx where manga.chapters.indices.contains(i) {
+                p.read.insert(manga.chapters[i].dir)
+            }
+        }
+    }
+    private func markUnreadFrom(_ idx: Int) {
+        progress.update(manga.slug) { p in
+            for i in idx..<manga.chapters.count { p.read.remove(manga.chapters[i].dir) }
         }
     }
     private func clearProgress() {

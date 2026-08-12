@@ -67,6 +67,11 @@ final class CloudStore {
         return index.mapValues { $0.values.reduce(0, +) }
     }
 
+    func chapterUsage(of slug: String) -> [String: Int64] {
+        lock.lock(); defer { lock.unlock() }
+        return index[slug] ?? [:]
+    }
+
     // MARK: paths
 
     private func chapterURL(_ slug: String, _ chapterDir: String) -> URL? {

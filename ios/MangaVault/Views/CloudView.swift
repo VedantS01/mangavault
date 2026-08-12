@@ -48,22 +48,24 @@ struct CloudView: View {
                         }
                     }
 
-                    Section("In iCloud") {
+                    Section("In iCloud — tap to manage chapters") {
                         if backedUp.isEmpty {
                             Text("Nothing backed up yet").foregroundStyle(Theme.muted)
                         }
                         ForEach(backedUp.keys.sorted(), id: \.self) { slug in
-                            HStack {
+                            NavigationLink {
+                                SeriesCloudView(slug: slug, title: title(slug))
+                            } label: {
                                 VStack(alignment: .leading) {
                                     Text(title(slug))
                                     Text("\(backedUp[slug]?.count ?? 0) chapters · \(CloudGovernance.human(sizes[slug] ?? 0))")
                                         .font(.caption).foregroundStyle(Theme.muted)
                                 }
-                                Spacer()
-                                Button(role: .destructive) {
-                                    deleteSeries(slug)
-                                } label: { Image(systemName: "trash") }
-                                    .buttonStyle(.borderless)
+                            }
+                            .swipeActions {
+                                Button(role: .destructive) { deleteSeries(slug) } label: {
+                                    Label("Delete all", systemImage: "trash")
+                                }
                             }
                         }
                     }
@@ -74,6 +76,7 @@ struct CloudView: View {
             .toolbar { ToolbarItem(placement: .topBarLeading) {
                 Button("Done") { dismiss() } } }
             .onAppear(perform: refresh)
+            .refreshable { refresh() }
         }
     }
 
@@ -109,22 +112,25 @@ struct CloudView: View {
     private func backupEverything() async {
         backingUp = true
         status = ""
+        var count = 0
         outer: for m in store.manga {
             for ch in m.chapters {
                 if !backingUp { break outer }
                 guard !cache.isBackedUp(m.slug, ch.dir), cache.localExists(m.slug, ch.dir) else { continue }
                 do {
                     try await cache.backup(slug: m.slug, chapter: ch)
-                    status = "Backed up \(title(m.slug)) \(ch.label)"
+                    count += 1
+                    status = "Backed up \(count) — \(title(m.slug)) \(ch.label)"
                     refresh()
                 } catch {
-                    status = error.localizedDescription   // cap reached → stop
+                    status = "\(error.localizedDescription) (backed up \(count) this run)"
                     backingUp = false
                     break outer
                 }
             }
         }
         backingUp = false
+        status = status.isEmpty ? "Everything is backed up." : status
         refresh()
     }
 }

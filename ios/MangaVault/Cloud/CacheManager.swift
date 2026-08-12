@@ -96,14 +96,17 @@ final class CacheManager: ObservableObject {
         let names = files.isEmpty
             ? ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).sorted()
             : files
-        var entries: [(name: String, data: Data)] = []
-        for name in names where !name.hasPrefix(".") {
-            if let data = try? Data(contentsOf: dir.appendingPathComponent(name)) {
-                entries.append((name, data))
+        // Pack the .cbz off the main thread so the UI (progress) stays live.
+        let cbz: Data? = await Task.detached(priority: .utility) {
+            var entries: [(name: String, data: Data)] = []
+            for name in names where !name.hasPrefix(".") {
+                if let data = try? Data(contentsOf: dir.appendingPathComponent(name)) {
+                    entries.append((name, data))
+                }
             }
-        }
-        guard !entries.isEmpty else { return }
-        let cbz = ZipWriter.build(entries)
+            return entries.isEmpty ? nil : ZipWriter.build(entries)
+        }.value
+        guard let cbz else { return }
         let warning = try cloud.backup(slug: slug, chapterDir: chapterDirName, cbz: cbz)
         if let warning { lastWarning = warning }
     }
