@@ -14,6 +14,8 @@ struct ReaderView: View {
     @State private var mode = "page"      // page | strip
     @State private var rtl = true
     @State private var pages: [URL] = []
+    @State private var loading = false
+    @State private var loadError: String?
 
     private var chapter: Chapter { manga.chapters[target.chapterIndex] }
 
@@ -27,6 +29,21 @@ struct ReaderView: View {
                 pagedReader
             }
 
+            if loading {
+                VStack(spacing: 10) {
+                    ProgressView().tint(.white)
+                    Text("Fetching chapter…").font(.footnote).foregroundStyle(Theme.muted)
+                }
+            }
+            if let err = loadError {
+                VStack(spacing: 12) {
+                    Image(systemName: "wifi.slash").font(.largeTitle).foregroundStyle(Theme.muted)
+                    Text(err).font(.footnote).foregroundStyle(Theme.muted)
+                        .multilineTextAlignment(.center).padding(.horizontal, 40)
+                    Button("Back") { dismiss() }.buttonStyle(.bordered)
+                }
+            }
+
             VStack {
                 if showUI { topBar.transition(.move(edge: .top).combined(with: .opacity)) }
                 Spacer()
@@ -35,7 +52,13 @@ struct ReaderView: View {
         }
         .statusBarHidden(!showUI)
         .onAppear(perform: setup)
-        .onDisappear { narrator.stop(); saveProgress() }
+        .onDisappear {
+            narrator.stop(); saveProgress()
+            let ch = chapter
+            if progress.progress(manga.slug).read.contains(ch.dir) {
+                CacheManager.shared.evictIfBacked(manga.slug, ch.dir)
+            }
+        }
         .onChange(of: pageIndex) { _, newValue in
             saveProgress()
             if narrator.isPlaying { narrator.seek(toPage: newValue + 1) }
@@ -169,15 +192,41 @@ struct ReaderView: View {
     private func loadChapter(_ idx: Int, page: Int) {
         guard manga.chapters.indices.contains(idx) else { return }
         target.chapterIndex = idx
-        pages = store.pageURLs(manga, manga.chapters[idx])
-        pageIndex = min(max(page, 0), max(pages.count - 1, 0))
-        saveProgress()
+        let ch = manga.chapters[idx]
+        loadError = nil
+        // fast path: already on disk
+        if CacheManager.shared.localExists(manga.slug, ch.dir) {
+            pages = store.pageURLs(manga, ch)
+            pageIndex = min(max(page, 0), max(pages.count - 1, 0))
+            saveProgress()
+            return
+        }
+        // slow path: pull from iCloud, or re-download from source
+        loading = true
+        pages = []
+        Task {
+            do {
+                try await CacheManager.shared.ensureLocal(manga: manga, chapter: ch)
+                pages = store.pageURLs(manga, ch)
+                pageIndex = min(max(page, 0), max(pages.count - 1, 0))
+                loading = false
+                saveProgress()
+            } catch {
+                loading = false
+                loadError = error.localizedDescription
+            }
+        }
     }
 
     private func gotoChapter(_ idx: Int, lastPage: Bool) {
         guard manga.chapters.indices.contains(idx) else { dismiss(); return }
         narrator.stop()
-        loadChapter(idx, page: lastPage ? max(store.pageURLs(manga, manga.chapters[idx]).count - 1, 0) : 0)
+        // evict the chapter we're leaving if it's read and safely in iCloud
+        let leaving = chapter
+        if progress.progress(manga.slug).read.contains(leaving.dir) {
+            CacheManager.shared.evictIfBacked(manga.slug, leaving.dir)
+        }
+        loadChapter(idx, page: lastPage ? Int.max : 0)
     }
 
     private func toggleNarration() {

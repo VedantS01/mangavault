@@ -3,8 +3,10 @@ import SwiftUI
 struct MangaDetailView: View {
     @EnvironmentObject var store: LibraryStore
     @ObservedObject private var progress = ProgressStore.shared
+    @Environment(\.dismiss) private var dismiss
     let manga: Manifest
     @State private var reading: ReaderTarget?
+    @State private var confirmRemove = false
 
     var body: some View {
         let p = progress.progress(manga.slug)
@@ -84,7 +86,18 @@ struct MangaDetailView: View {
             Menu {
                 Button { markAllRead() } label: { Label("Mark all read", systemImage: "checkmark.circle") }
                 Button(role: .destructive) { clearProgress() } label: { Label("Clear progress", systemImage: "arrow.counterclockwise") }
+                Divider()
+                Button(role: .destructive) { confirmRemove = true } label: { Label("Remove from library", systemImage: "trash") }
             } label: { Image(systemName: "ellipsis.circle") }
+        }
+        .confirmationDialog("Remove \(manga.title)?", isPresented: $confirmRemove, titleVisibility: .visible) {
+            Button("Remove from device and iCloud", role: .destructive) {
+                CacheManager.shared.removeManga(manga.slug)
+                store.reload()
+                dismiss()
+            }
+        } message: {
+            Text("Deletes the downloaded pages here and any iCloud backup. You can download it again later.")
         }
         .fullScreenCover(item: $reading) { target in
             ReaderView(manga: manga, target: target).environmentObject(store)

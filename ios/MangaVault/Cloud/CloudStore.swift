@@ -62,6 +62,11 @@ final class CloudStore {
         return Array(index[slug]?.keys ?? [:].keys).sorted()
     }
 
+    func seriesUsage() -> [String: Int64] {
+        lock.lock(); defer { lock.unlock() }
+        return index.mapValues { $0.values.reduce(0, +) }
+    }
+
     // MARK: paths
 
     private func chapterURL(_ slug: String, _ chapterDir: String) -> URL? {
