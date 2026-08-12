@@ -3,10 +3,12 @@ import SwiftUI
 struct MangaDetailView: View {
     @EnvironmentObject var store: LibraryStore
     @ObservedObject private var progress = ProgressStore.shared
+    @ObservedObject private var cache = CacheManager.shared
     @Environment(\.dismiss) private var dismiss
     let manga: Manifest
     @State private var reading: ReaderTarget?
     @State private var confirmRemove = false
+    @State private var backedUp: Set<String> = []
 
     var body: some View {
         let p = progress.progress(manga.slug)
@@ -68,6 +70,9 @@ struct MangaDetailView: View {
                             if store.hasNarration(manga, ch) {
                                 Image(systemName: "waveform").font(.caption2).foregroundStyle(Theme.accent)
                             }
+                            if backedUp.contains(ch.dir) {
+                                Image(systemName: "icloud.fill").font(.caption2).foregroundStyle(Theme.accent)
+                            }
                             Text("\(ch.pages)p").font(.caption).foregroundStyle(Theme.muted)
                             if p.read.contains(ch.dir) {
                                 Image(systemName: "checkmark").font(.caption).foregroundStyle(Theme.good)
@@ -79,11 +84,26 @@ struct MangaDetailView: View {
                         Button { markReadUpTo(idx) } label: {
                             Label("Read to here", systemImage: "checkmark")
                         }.tint(Theme.good)
-                    }
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         Button { markUnreadFrom(idx) } label: {
                             Label("Unread from here", systemImage: "circle")
                         }.tint(.orange)
+                    }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        if backedUp.contains(ch.dir) {
+                            Button(role: .destructive) { removeFromDrive([ch.dir]) } label: {
+                                Label("Remove", systemImage: "icloud.slash")
+                            }
+                            Button { removeFromDrive(dirsUpTo(idx)) } label: {
+                                Label("Remove to here", systemImage: "icloud.slash.fill")
+                            }.tint(.red)
+                        } else if cache.iCloudAvailable && cache.backupEnabled {
+                            Button { backup([ch]) } label: {
+                                Label("Back up", systemImage: "icloud.and.arrow.up")
+                            }.tint(Theme.accent)
+                            Button { backup(chaptersUpTo(idx)) } label: {
+                                Label("Back up to here", systemImage: "icloud.and.arrow.up.fill")
+                            }.tint(.blue)
+                        }
                     }
                 }
             }
@@ -91,6 +111,7 @@ struct MangaDetailView: View {
         .listStyle(.plain)
         .background(Theme.bg)
         .scrollContentBackground(.hidden)
+        .onAppear(perform: refreshBackup)
         .navigationTitle(manga.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -128,6 +149,30 @@ struct MangaDetailView: View {
     private func markUnreadFrom(_ idx: Int) {
         progress.update(manga.slug) { p in
             for i in idx..<manga.chapters.count { p.read.remove(manga.chapters[i].dir) }
+        }
+    }
+
+    // MARK: iCloud backup from the chapter list
+
+    private func chaptersUpTo(_ idx: Int) -> [Chapter] { Array(manga.chapters.prefix(idx + 1)) }
+    private func dirsUpTo(_ idx: Int) -> [String] { chaptersUpTo(idx).map { $0.dir } }
+
+    private func refreshBackup() {
+        backedUp = Set(CloudStore.shared.chapters(of: manga.slug))
+    }
+
+    private func backup(_ chapters: [Chapter]) {
+        Task {
+            for ch in chapters { try? await cache.backup(slug: manga.slug, chapter: ch) }
+            refreshBackup()
+        }
+    }
+
+    private func removeFromDrive(_ dirs: [String]) {
+        let slug = manga.slug
+        Task {
+            await Task.detached { try? CloudStore.shared.deleteRange(slug: slug, chapterDirs: dirs) }.value
+            refreshBackup()
         }
     }
     private func clearProgress() {
