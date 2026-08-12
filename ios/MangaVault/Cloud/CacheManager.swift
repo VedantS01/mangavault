@@ -80,6 +80,20 @@ final class CacheManager: ObservableObject {
         try? FileManager.default.removeItem(at: chapterDir(slug, dir))
     }
 
+    /// Evict local copies of just-marked-read chapters that are safely in
+    /// iCloud (the bulk mark-as-read counterpart of evictIfBacked). Removal
+    /// runs off the main thread; non-backed-up chapters are left untouched.
+    func evictReadBackedUp(slug: String, dirs: [String]) {
+        let backed = dirs.filter { cloud.isBackedUp(slug: slug, chapterDir: $0) }
+        guard !backed.isEmpty else { return }
+        let base = root.appendingPathComponent(slug)
+        Task.detached(priority: .utility) {
+            for d in backed {
+                try? FileManager.default.removeItem(at: base.appendingPathComponent(d))
+            }
+        }
+    }
+
     // MARK: backup
 
     /// Pack a locally-present chapter into a .cbz and upload to iCloud (subject

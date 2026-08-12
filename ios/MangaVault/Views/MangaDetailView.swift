@@ -116,16 +116,14 @@ struct MangaDetailView: View {
     }
 
     private func markAllRead() {
-        progress.update(manga.slug) { p in
-            for ch in manga.chapters { p.read.insert(ch.dir) }
-        }
+        let dirs = manga.chapters.map { $0.dir }
+        progress.update(manga.slug) { p in for d in dirs { p.read.insert(d) } }
+        CacheManager.shared.evictReadBackedUp(slug: manga.slug, dirs: dirs)
     }
     private func markReadUpTo(_ idx: Int) {
-        progress.update(manga.slug) { p in
-            for i in 0...idx where manga.chapters.indices.contains(i) {
-                p.read.insert(manga.chapters[i].dir)
-            }
-        }
+        let dirs = (0...idx).compactMap { manga.chapters.indices.contains($0) ? manga.chapters[$0].dir : nil }
+        progress.update(manga.slug) { p in for d in dirs { p.read.insert(d) } }
+        CacheManager.shared.evictReadBackedUp(slug: manga.slug, dirs: dirs)
     }
     private func markUnreadFrom(_ idx: Int) {
         progress.update(manga.slug) { p in
